@@ -17,6 +17,7 @@ import { CropMesh } from './farming/CropMesh';
 import { DayNight } from './time/DayNight';
 import { Clock } from './time/Clock';
 import { SaveGame, SaveData } from './save/SaveGame';
+import { OLD_PLAY_SLOT, loadLocal, markMigrated } from './save/Legacy';
 import { Lobby } from './net/Lobby';
 import { Net, playerName } from './net/Net';
 import { RemotePlayers } from './net/RemotePlayers';
@@ -683,7 +684,11 @@ dayNight.sleep = () => {
 
 // Guardado en el dispositivo (solo partida propia, no la de un amigo).
 // Cada formato de mundo usa su propia ranura: las partidas antiguas no se borran nunca.
-const SAVE_SLOT = 'mundo1024';
+// Las partidas de v0.8 y anteriores (mundo256, default) se convierten al abrirlas (src/save/Legacy.ts).
+// Si el móvil ya tiene un mundo de v0.9, el antiguo se juega en su propia ranura (Ajustes, Mundos de este móvil).
+const SAVE_SLOT = (() => {
+  try { return sessionStorage.getItem('apolis.slot') === 'antiguo' ? OLD_PLAY_SLOT : 'mundo1024'; } catch { return 'mundo1024'; }
+})();
 const saveGame = new SaveGame();
 const collect = (): SaveData => {
   const g = game;
@@ -719,7 +724,7 @@ const collect = (): SaveData => {
 let stopAuto: () => void = () => {};
 // undefined mientras se lee el guardado, null si no hay.
 let loadedSave: SaveData | null | undefined = undefined;
-let savedGame: Promise<SaveData | null> = saveGame.load(SAVE_SLOT).then((s) => {
+let savedGame: Promise<SaveData | null> = loadLocal(saveGame, SAVE_SLOT).then((s) => {
   // Si ya estás en la partida de un amigo, tu guardado no pisa su mundo.
   if (!s || net.isGuest) return (loadedSave = null);
   applySave(s);
@@ -743,6 +748,8 @@ function applySave(s: SaveData): void {
 }
 saveGame.mountNewWorldButton(async () => {
   stopAuto();
+  // El mundo nuevo no debe traer de vuelta el mundo antiguo convertido.
+  markMigrated();
   await saveGame.remove(SAVE_SLOT);
   location.reload();
 });
@@ -768,7 +775,7 @@ const lobby = new Lobby(startEl, net, async () => {
   // En el mundo de la familia el móvil guarda una copia aparte: su mundo propio no se toca.
   if (!isGuest) stopAuto = saveGame.startAutoSave(familia.active ? 'familia' : SAVE_SLOT, collect);
   // El invitado no guarda ni puede borrar su propio mundo desde la partida del amigo.
-  if (isGuest || familia.active) document.getElementById('new-world-btn')?.setAttribute('hidden', '');
+  if (isGuest || familia.active || SAVE_SLOT === OLD_PLAY_SLOT) document.getElementById('new-world-btn')?.setAttribute('hidden', '');
   flags.onChange?.();
   inventory.creative = settings.mode === 'creative';
   refreshCounts();
@@ -791,7 +798,7 @@ mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
 lobby.players = () => [net.myName, ...remotePlayers.list().map((p) => p.name)];
 const online = mountOnline(startEl, lobby, SAVE_SLOT, {
   nick: () => myName(),
-  currentSave: async () => (playing && !isGuest && game && !familia.active ? collect() : saveGame.load(SAVE_SLOT)),
+  currentSave: async () => (playing && !isGuest && game && !familia.active ? collect() : loadLocal(saveGame, SAVE_SLOT)),
   writeLocalSave: (data) => saveGame.save(SAVE_SLOT, data),
   playingOwn: () => playing && !isGuest,
   playing: () => playing,

@@ -2,6 +2,7 @@ import type { Online } from '../online/Online';
 import { askCode } from './Secret';
 import { checkNick, currentNick, loadPrefs, NAME_KEY, PrefsApplier, storePrefs } from './Prefs';
 import { PLAYER_COLORS } from '../net/RemotePlayers';
+import { hasLegacy, loadLegacyConverted, loadLocal } from '../save/Legacy';
 import type { BackupInfo, FamiliaDeps, FamilyApi, Prefs, StartUi } from './types';
 
 // Mundo de la familia (v0.8.5) y Ajustes. La parte con Firebase está en FamilyOnline.ts y se carga aparte.
@@ -210,6 +211,44 @@ export function mountFamilia(deps: FamiliaDeps): Familia {
     }
   };
 
+  // Mundo de la versión 0.8 o anterior guardado en el móvil (src/save/Legacy.ts). Nunca se borra.
+  const oldWorld = (body: HTMLElement, msg?: HTMLElement) => {
+    const sec = section(body, '📦 Mi mundo antiguo (versión 0.8)', true);
+    sec.hidden = true;
+    const m = msg ?? el('p', 'fam-msg');
+    const r = el('div', 'fam-row');
+    let inOld = false;
+    try { inOld = sessionStorage.getItem('apolis.slot') === 'antiguo'; } catch { /* nada */ }
+    const play = btn(inOld ? '📱 Volver a mi mundo de ahora' : '▶️ Jugar mi mundo antiguo', 'gray', () => {
+      void (async () => {
+        m.textContent = 'Guardando…';
+        await api?.leave().catch(() => {});
+        try {
+          if (inOld) sessionStorage.removeItem('apolis.slot');
+          else sessionStorage.setItem('apolis.slot', 'antiguo');
+          if (api || signedIn()) sessionStorage.setItem(OFF_KEY, '1');
+        } catch { /* nada */ }
+        location.reload();
+      })();
+    });
+    play.dataset.playOld = '';
+    r.append(play);
+    if (signedIn()) {
+      const up = btn('⬆️ Subir mi mundo antiguo al mundo de la familia', '', () => void guarded(
+        'Subir tu mundo antiguo', 'Código secreto de papá. Tu mundo antiguo pasa a ser el de toda la familia.',
+        async () => {
+          const s = await loadLegacyConverted(deps.saveGame);
+          if (!s) return 'En este móvil no hay ningún mundo antiguo';
+          return api!.uploadLocal(s);
+        }, m));
+      up.dataset.uploadOld = '';
+      r.append(up);
+    }
+    sec.append(el('p', 'fam-msg', 'Tu mundo de antes está en el centro del mundo grande, tal y como lo dejaste.'), r);
+    if (!msg) sec.append(m);
+    void hasLegacy(deps.saveGame).then((has) => { sec.hidden = !has; }).catch(() => {});
+  };
+
   const mainPage = () => page('⚙️ Ajustes', (body) => {
     // Nombre
     const name = section(body, 'Tu nombre (lo ven los demás)');
@@ -296,6 +335,7 @@ export function mountFamilia(deps: FamiliaDeps): Familia {
     famMsg.setAttribute('role', 'status');
     if (!signedIn()) {
       fam.append(el('p', 'fam-msg', 'Entra con tu cuenta de Google en la pantalla de inicio para jugar en el mundo de la familia.'));
+      oldWorld(body);
     } else {
       const state = api?.role === 'host' ? 'Tu móvil guarda ahora el mundo de la familia.'
         : api?.role === 'guest' ? 'Estás jugando en el mundo de la familia.'
@@ -355,7 +395,7 @@ export function mountFamilia(deps: FamiliaDeps): Familia {
     const up = btn('⬆️ Subir mi mundo de este móvil al mundo de la familia', '', () => void guarded(
       'Subir tu mundo', 'Código secreto de papá. Tu mundo pasa a ser el de toda la familia.',
       async () => {
-        const s = await deps.saveGame.load(deps.localSlot);
+        const s = await loadLocal(deps.saveGame, 'mundo1024');
         if (!s) return 'En este móvil no hay ningún mundo guardado';
         return api!.uploadLocal(s);
       }, lmsg));
@@ -364,13 +404,14 @@ export function mountFamilia(deps: FamiliaDeps): Familia {
       void (async () => {
         lmsg.textContent = 'Guardando…';
         await api?.leave().catch(() => {});
-        try { sessionStorage.setItem(OFF_KEY, '1'); } catch { /* nada */ }
+        try { sessionStorage.setItem(OFF_KEY, '1'); sessionStorage.removeItem('apolis.slot'); } catch { /* nada */ }
         location.reload();
       })();
     });
     solo.dataset.playLocal = '';
     r.append(up, solo);
     local.append(el('p', 'fam-msg', 'Tu mundo de este móvil se queda guardado aunque juegues en el de la familia.'), r, lmsg);
+    oldWorld(body, lmsg);
   }, () => mainPage());
 
   const openSettings = () => {
