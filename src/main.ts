@@ -802,3 +802,8 @@ if (new URLSearchParams(location.search).has('debug')) {
 if (new URLSearchParams(location.search).has('prueba')) {
   Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, entitySync, ctx, game: () => game } });
 }
+
+// Instalable (PWA): el service worker guarda el juego para abrirlo sin red tras la primera vez.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
+}
