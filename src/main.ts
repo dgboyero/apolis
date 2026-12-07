@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { World, SIZE_X, SIZE_Z } from './world/World';
 import { WorldMesh } from './world/WorldMesh';
+import { Clouds } from './render/Clouds';
+import { AutoQuality } from './render/AutoQuality';
 import { Block, PLACEABLE } from './world/blocks';
 import { Player } from './player/Player';
 import { Input } from './player/Input';
@@ -63,6 +65,9 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 13
 const world = new World(Date.now() % 100000);
 const worldMesh = new WorldMesh(world);
 scene.add(worldMesh.group);
+const clouds = new Clouds();
+scene.add(clouds.mesh);
+const autoQuality = new AutoQuality(renderer, scene, camera);
 const farming = new Farming(world);
 
 // Marco que resalta el bloque al que se apunta.
@@ -566,7 +571,9 @@ function frame(): void {
     g.chapters.update(dt, !panelOpen() && !isCapturing(ctx));
     checkFightTarget(dt);
   }
-  worldMesh.update(player.pos);
+  worldMesh.update(player.pos, input.isTouch ? 4 : 6);
+  clouds.update(dt, player.pos);
+  autoQuality.update(dt);
   clockUi.update();
   cropMesh.update();
   remotePlayers.update(dt);

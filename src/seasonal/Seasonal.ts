@@ -956,6 +956,7 @@ export class SeasonalCharacters {
   private readonly reminded = new Set<string>();
   private readonly halloweenFog = new THREE.Color(0xd97736);
   private inHalloween = false;
+  private savedFog: [number, number] = [DEFAULT_FOG_NEAR, DEFAULT_FOG_FAR];
   private elapsed = 0;
 
   constructor(private ctx: GameContext) {
@@ -1109,12 +1110,13 @@ export class SeasonalCharacters {
     const fog = this.ctx.scene.fog;
     if (fog instanceof THREE.Fog) {
       if (inHalloweenNow) {
+        // Guarda la niebla normal (la que deje la calidad automática) para recuperarla al salir.
+        if (!this.inHalloween) this.savedFog = [fog.near, fog.far];
         fog.color.lerp(this.halloweenFog, 0.65);
         fog.near = HALLOWEEN_FOG_NEAR;
         fog.far = HALLOWEEN_FOG_FAR;
       } else if (this.inHalloween) {
-        fog.near = DEFAULT_FOG_NEAR;
-        fog.far = DEFAULT_FOG_FAR;
+        [fog.near, fog.far] = this.savedFog;
       }
     }
     this.inHalloween = inHalloweenNow;
