@@ -9,6 +9,7 @@ import { Stars } from './Stars';
 import { Album } from './Album';
 import { Wardrobe } from './Wardrobe';
 import { Furniture } from './Furniture';
+import { Races } from './Races';
 
 // Pestaña del panel de diversión (botón 🎉): cada módulo pone la suya.
 export interface FunTab {
@@ -31,6 +32,7 @@ export class Fun {
   readonly pet: Pet;
   readonly stars: Stars;
   readonly album: Album;
+  readonly races: Races;
   // Candado de números (lo pone main con los retos de mates). Devuelve false si no se puede abrir ahora.
   mathLock: ((title: string, onOk: () => void) => boolean) | null = null;
   private readonly remotePets: RemotePets;
@@ -105,6 +107,7 @@ export class Fun {
     this.listeners.add((n) => { if (n === 'star') this.refreshBadge(); });
     new Wardrobe(this);
     new Furniture(this);
+    this.races = new Races(this);
     this.album = new Album(this);
     this.refreshBadge();
   }
