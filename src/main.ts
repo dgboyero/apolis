@@ -667,7 +667,15 @@ input.onPlace = () => {
     return;
   }
   const [x, y, z] = hit.prev;
-  if (player.overlapsBlock(x, y, z)) return;
+  if (player.overlapsBlock(x, y, z)) {
+    // Poner bloque justo donde estás mirando abajo: subes un bloque y queda debajo (torres fáciles, sin saltar a la vez).
+    const fy = Math.floor(player.pos.y + 0.01);
+    if (y !== fy || x !== Math.floor(player.pos.x) || z !== Math.floor(player.pos.z)) return;
+    if (world.isSolid(x, y + 2, z) || world.isSolid(x, y + 3, z)) return;
+    player.pos.y = y + 1.001;
+    player.vel.y = Math.max(0, player.vel.y);
+    if (player.overlapsBlock(x, y, z)) return;
+  }
   // Se guarda antes de gastarlo: al poner el último, la barra salta a otro bloque.
   const block = hotbar.block;
   if (!inventory.remove(block, 1)) return;

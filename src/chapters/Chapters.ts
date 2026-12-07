@@ -189,7 +189,7 @@ export class Chapters {
     // Mundos guardados antes de los escalones: se añaden ahora (el primer portal está 6 a la izquierda del centro).
     const [first] = spots;
     if (first && this.addSteps(Math.round(first.x - 0.5) + 6, Math.round(first.y), Math.round(first.z - 0.5))) {
-      this.ctx.world.loadData(this.ctx.world.data.slice());
+      this.ctx.world.notifyAll();
     }
     this.makeSurfaces();
     return true;
@@ -283,10 +283,16 @@ export class Chapters {
   }
 
   // Busca una zona llana y seca cerca del inicio para la fila de portales.
+  // Sitio para la explanada de portales cerca del centro. Primero el más limpio y, si no hay (el mundo de v0.9
+  // es más bajo y con más árboles), uno aceptable: la explanada ya despeja y rellena lo que haga falta.
   private findSite(): [number, number, number] | null {
+    return this.scanSite(false) ?? this.scanSite(true);
+  }
+
+  private scanSite(relaxed: boolean): [number, number, number] | null {
     const { world } = this.ctx;
     const cx = Math.floor(SIZE_X / 2), cz = Math.floor(SIZE_Z / 2);
-    for (let r = 16; r <= 60; r += 4) {
+    for (let r = 16; r <= (relaxed ? 96 : 60); r += 4) {
       for (let a = 0; a < 16; a++) {
         const ang = (a / 16) * Math.PI * 2;
         const x = Math.round(cx + Math.cos(ang) * r), z = Math.round(cz + Math.sin(ang) * r);
@@ -296,13 +302,14 @@ export class Chapters {
           for (let dz = -2; dz <= 2; dz++) {
             const h = world.surfaceHeight(x + dx, z + dz);
             const top = world.get(x + dx, h - 1, z + dz);
-            if (h <= WATER_LEVEL || top === Block.Water || top === Block.Leaves || top === Block.Wood ||
-                top === Block.Planks || top === Block.DungeonBrick) { ok = false; break; }
+            const bad = top === Block.Water || top === Block.Planks || top === Block.DungeonBrick ||
+              (!relaxed && (h <= WATER_LEVEL || top === Block.Leaves || top === Block.Wood));
+            if (h < WATER_LEVEL || bad) { ok = false; break; }
             min = Math.min(min, h);
             max = Math.max(max, h);
           }
         }
-        if (ok && max - min <= 2 && max + 7 < HEIGHT) return [x, max, z];
+        if (ok && max - min <= (relaxed ? 5 : 2) && max + 7 < HEIGHT) return [x, relaxed ? min + 1 : max, z];
       }
     }
     return null;

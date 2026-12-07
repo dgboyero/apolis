@@ -18,6 +18,9 @@ export function addContextButton(hud: HTMLElement, button: HTMLElement): void {
         align-items:center;gap:8px;pointer-events:none;z-index:15}
       #context-actions > *{pointer-events:auto}
       @media (max-height:500px){#context-actions{bottom:84px;gap:6px}}
+      /* Móvil en horizontal (S22, S25: 412 de alto): en filas, si no la torre de botones tapa la pista y el mapa del tesoro */
+      @media (max-height:500px) and (orientation:landscape){#context-actions{flex-direction:row;flex-wrap:wrap-reverse;
+        justify-content:center;align-items:flex-end;width:min(64vw,560px)}}
     `;
     document.head.appendChild(style);
   }
