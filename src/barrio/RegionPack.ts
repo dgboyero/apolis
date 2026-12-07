@@ -71,7 +71,7 @@ export async function decodeRegionPack(packed: Uint8Array): Promise<RegionPack> 
 }
 
 // El paquete se publica cifrado (AES-GCM 256): 12 bytes de IV y después el texto cifrado con su etiqueta.
-// La clave (base64) solo está en Firestore families/familia/config.barrioKey, legible por cuentas permitidas.
+// La clave (base64) solo está en Firestore families/familia/config/main (campo barrioKey), legible por cuentas permitidas.
 export async function decryptPack(sealed: Uint8Array<ArrayBuffer>, keyB64: string): Promise<Uint8Array> {
   const raw = Uint8Array.from(atob(keyB64), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
