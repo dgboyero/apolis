@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
+import { bindTap } from '../economy/EconomyPanel';
 import { addContextButton } from '../ui/ContextActions';
 import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
@@ -243,9 +244,10 @@ export class Chapters {
       b.type = 'button';
       b.textContent = open ? label : `🔒 ${label.slice(label.indexOf(' ') + 1)}`;
       b.disabled = !open;
-      b.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+      // Al levantar el dedo sin deslizar: así se puede mover el libro empezando encima de un capítulo.
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      bindTap(b, () => {
+        if (this.menu.hidden) return;
         this.menu.hidden = true;
         this.launch(choice);
       });
@@ -255,13 +257,11 @@ export class Chapters {
     close.type = 'button';
     close.textContent = 'Cerrar';
     close.className = 'chapter-close';
-    close.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.menu.hidden = true;
-    });
+    close.addEventListener('pointerdown', (e) => e.stopPropagation());
+    bindTap(close, () => (this.menu.hidden = true));
     this.menu.appendChild(close);
     this.menu.hidden = false;
+    this.menu.scrollTop = 0;
   }
 
   private makeSurfaces(): void {
@@ -336,7 +336,8 @@ function injectStyles(): void {
     .chapter-menu-btn{position:absolute;top:120px;left:12px;width:56px;height:56px;border-radius:14px;border:2px solid #fff;
       background:rgba(0,0,0,.45);color:#fff;font-size:28px;pointer-events:auto}
     .chapter-menu{position:absolute;inset:0;margin:auto;width:min(92vw,420px);height:max-content;max-height:90vh;overflow:auto;
-      display:flex;flex-direction:column;gap:8px;padding:16px;border-radius:18px;background:rgba(20,24,40,.94);color:#fff;pointer-events:auto;z-index:20}
+      display:flex;flex-direction:column;gap:8px;padding:16px;border-radius:18px;background:rgba(20,24,40,.94);color:#fff;pointer-events:auto;z-index:20;
+      touch-action:pan-y;overscroll-behavior:contain}
     .chapter-menu[hidden]{display:none}
     .chapter-menu h2{margin:0 0 6px;text-align:center}
     .chapter-menu button{min-height:52px;border-radius:12px;border:0;font-size:19px;font-weight:700;background:#3d5afe;color:#fff}

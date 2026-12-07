@@ -467,7 +467,8 @@ function checkFightTarget(dt: number): void {
           health.say(`¡Has ganado a ${f.name}!`);
         },
       };
-    } else if (g.dragon.bossNear(10)) {
+    } else if (g.dragon.bossNear(20)) {
+      // El dragón da vueltas a unos 17 bloques: con 10 el botón solo salía un segundo, justo antes de pillarte.
       fightTarget = {
         enemyName: 'el Dragón zombi', enemyColor: '#677e68', enemyLevel: 3,
         onWin: () => {

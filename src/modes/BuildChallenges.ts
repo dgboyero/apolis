@@ -1,5 +1,6 @@
 import type { GameContext } from '../game/GameContext';
 import { Block } from '../world/blocks';
+import { bindTap } from '../economy/EconomyPanel';
 
 // Retos de construcción en el mundo normal: uno a la vez, con medalla al terminar.
 // Solo se miran los bloques que pone el jugador mientras el reto está activo, nunca el mundo entero.
@@ -47,7 +48,7 @@ const CHALLENGES: ChallengeDef[] = [
   },
   {
     id: 'wall', title: 'Muro grande', medal: '🧱', coins: 20,
-    hint: 'Haz un muro de 5 bloques de largo y 3 de alto',
+    hint: 'Haz un muro de 5 bloques de largo y 2 de alto',
     check: (c, p) => c.wallAt(p),
   },
   {
@@ -141,7 +142,8 @@ export class BuildChallenges {
       b.className = got ? 'done' : def === next ? 'next' : '';
       const now = this.current === def;
       b.textContent = `${got ? got : def === next ? '👉' : '⬜'} ${def.title}${now ? ' (ahora)' : ''}`;
-      tap(b, () => {
+      menuTap(b, () => {
+        if (this.menu.hidden) return;
         this.menu.hidden = true;
         this.begin(def, true);
       });
@@ -152,7 +154,8 @@ export class BuildChallenges {
       stop.type = 'button';
       stop.className = 'build-stop';
       stop.textContent = 'Dejar el reto';
-      tap(stop, () => {
+      menuTap(stop, () => {
+        if (this.menu.hidden) return;
         this.menu.hidden = true;
         this.end();
         this.ctx.say('Reto dejado. Vuelve cuando quieras');
@@ -163,7 +166,7 @@ export class BuildChallenges {
     close.type = 'button';
     close.className = 'build-close';
     close.textContent = 'Cerrar';
-    tap(close, () => (this.menu.hidden = true));
+    menuTap(close, () => (this.menu.hidden = true));
     this.menu.appendChild(close);
     this.menu.hidden = false;
   }
@@ -284,20 +287,20 @@ export class BuildChallenges {
     return n >= 10;
   }
 
-  // Muro: un rectángulo vertical de 5 x 3 puesto por el jugador. Se perdonan uno o dos fallos.
+  // Muro: un rectángulo vertical de 5 x 2 puesto por el jugador (3 de alto no se alcanza desde el suelo). Se perdona un fallo.
   wallAt([x, y, z]: Pos): boolean {
     for (const [ax, az] of [[1, 0], [0, 1]]) {
       for (let u0 = -4; u0 <= 0; u0++) {
-        for (let v0 = -2; v0 <= 0; v0++) {
+        for (let v0 = -1; v0 <= 0; v0++) {
           let solid = 0, mine = 0;
           for (let u = u0; u < u0 + 5; u++) {
-            for (let v = v0; v < v0 + 3; v++) {
+            for (let v = v0; v < v0 + 2; v++) {
               const bx = x + ax * u, by = y + v, bz = z + az * u;
               if (this.solid(bx, by, bz)) solid++;
               if (this.isPlaced(bx, by, bz)) mine++;
             }
           }
-          if (solid >= 14 && mine >= 13) return true;
+          if (solid >= 10 && mine >= 9) return true;
         }
       }
     }
@@ -460,6 +463,12 @@ function tap(el: Element, fn: () => void): void {
   });
 }
 
+// Opciones del menú: al levantar el dedo sin deslizar, para poder mover el menú empezando encima de una.
+function menuTap(el: HTMLElement, fn: () => void): void {
+  el.addEventListener('pointerdown', (e) => e.stopPropagation());
+  bindTap(el, fn);
+}
+
 function injectStyles(): void {
   if (document.getElementById('build-styles')) return;
   const style = document.createElement('style');
@@ -476,7 +485,8 @@ function injectStyles(): void {
       color:#fff;font-size:24px;padding:0;touch-action:manipulation;pointer-events:auto}
     .build-chip{position:absolute;top:70px;left:50%;transform:translateX(-50%);z-index:12;background:rgba(120,80,20,.8)}
     .build-menu{position:absolute;inset:0;margin:auto;width:min(92vw,460px);height:max-content;max-height:90vh;overflow:auto;
-      display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:18px;background:rgba(40,28,10,.95);color:#fff;pointer-events:auto;z-index:21}
+      display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:18px;background:rgba(40,28,10,.95);color:#fff;pointer-events:auto;z-index:21;
+      touch-action:pan-y;overscroll-behavior:contain}
     .build-menu h2{margin:0 0 4px;text-align:center;font-size:20px}
     .build-menu button{min-height:56px;border-radius:12px;border:0;font-size:18px;font-weight:700;background:#8d6e63;color:#fff;text-align:left;padding:0 14px}
     .build-menu button.done{background:#2e7d32}
