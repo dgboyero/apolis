@@ -42,6 +42,8 @@ export class SaveGame {
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
+      // Hora del último guardado en este móvil (la nube la compara con la suya).
+      try { localStorage.setItem('apolis.savedAt', String(Date.now())); } catch { /* nada */ }
     } finally {
       this.saving = false;
     }

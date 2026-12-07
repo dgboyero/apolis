@@ -12,6 +12,11 @@ export class Lobby {
   private readonly message: HTMLElement;
   private readonly progress: HTMLProgressElement;
   private busy = false;
+  // Sala abierta o a la que te has unido (para que los amigos vean «Unirme a su partida»).
+  onRoom: ((code: string) => void) | null = null;
+  // Nombres de los que ya están en la partida (tú primero). Se ven bajo el código hasta pulsar Entrar.
+  players: (() => string[]) | null = null;
+  private playersTimer = 0;
 
   constructor(
     private readonly root: HTMLElement,
@@ -44,6 +49,7 @@ export class Lobby {
         <section data-ready hidden>
           <p data-code-label hidden>Dile este código a tu amigo</p>
           <strong data-room-code></strong>
+          <p data-players></p>
           <button type="button" data-enter>Entrar</button>
         </section>
       </div>`;
@@ -102,8 +108,25 @@ export class Lobby {
         this.codeInput.focus();
         return;
       }
-      void this.connect(this.joinForm, 'Buscando a tu amigo…', () => this.net.join(code, this.saveName()));
+      this.joinWithCode(code);
     });
+  }
+
+  // Unirse a una partida con su código (formulario o botón «Unirme a su partida» de un amigo).
+  joinWithCode(code: string): void {
+    this.saveName();
+    this.choices.hidden = true;
+    this.joinForm.hidden = false;
+    this.codeInput.value = normalizeCode(code);
+    void this.connect(this.joinForm, 'Buscando a tu amigo…', async () => {
+      await this.net.join(code, this.saveName());
+      this.onRoom?.(code);
+    });
+  }
+
+  // Texto en la línea de avisos del inicio.
+  say(text: string): void {
+    this.message.textContent = text;
   }
 
   private saveName(): string {
@@ -131,12 +154,14 @@ export class Lobby {
 
     try {
       const code = await run();
+      if (code) this.onRoom?.(code);
       this.message.textContent = code ? '¡Listo! Pulsa Entrar cuando quieras' : '¡Conectado! Pulsa Entrar';
       panel.hidden = true;
       this.roomCode.textContent = code ?? '';
       this.root.querySelector<HTMLElement>('[data-code-label]')!.hidden = !code;
       this.readyPanel.hidden = false;
       this.readyPanel.querySelector('button')!.focus();
+      this.showPlayers();
     } catch (error) {
       this.message.textContent = error instanceof Error ? error.message : 'Vaya, no ha funcionado. Prueba otra vez';
     } finally {
@@ -146,7 +171,19 @@ export class Lobby {
     }
   }
 
+  private showPlayers(): void {
+    const el = this.root.querySelector<HTMLElement>('[data-players]')!;
+    const draw = () => {
+      const names = this.players?.() ?? [];
+      el.textContent = names.length ? `Jugadores (${names.length} de 4): ${names.join(', ')}` : '';
+    };
+    window.clearInterval(this.playersTimer);
+    draw();
+    this.playersTimer = window.setInterval(draw, 1000);
+  }
+
   private play(): void {
+    window.clearInterval(this.playersTimer);
     this.root.hidden = true;
     this.onPlay();
   }

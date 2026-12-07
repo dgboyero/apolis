@@ -1,0 +1,48 @@
+{
+  "rules": {
+    "allowed": {
+      ".read": false,
+      ".write": false
+    },
+    "presence": {
+      ".read": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+      "$uid": {
+        ".write": "auth != null && auth.uid == $uid && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+        ".validate": "!newData.exists() || newData.hasChildren(['nick', 't'])"
+      }
+    },
+    "rooms": {
+      "$code": {
+        ".read": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+        ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true && data.child('host/uid').val() == auth.uid",
+        ".validate": "$code.matches(/^[A-Z]{4}$/)",
+        "host": {
+          ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true && (!data.exists() || data.child('uid').val() == auth.uid)",
+          ".validate": "!newData.exists() || newData.child('uid').val() == auth.uid"
+        },
+        "pos": {
+          "$uid": {
+            ".write": "auth != null && auth.uid == $uid && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true"
+          }
+        },
+        "sig": {
+          "$to": {
+            "$from": {
+              ".write": "auth != null && (auth.uid == $from || (auth.uid == $to && !newData.exists())) && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true"
+            }
+          }
+        },
+        "relay": {
+          "$to": {
+            "$from": {
+              ".write": "auth != null && auth.uid == $from && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+              "$msg": {
+                ".write": "auth != null && auth.uid == $to && !newData.exists() && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

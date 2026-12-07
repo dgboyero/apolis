@@ -49,6 +49,7 @@ import { Bosses } from './structures/Bosses';
 import { Tutorial, tutorialDone } from './ui/Tutorial';
 import { DailyReward } from './ui/DailyReward';
 import { addContextButton } from './ui/ContextActions';
+import { mountOnline } from './online/OnlineUi';
 import { MapView } from './ui/MapView';
 import { Granja, minesPickaxe } from './granja/Granja';
 
@@ -693,7 +694,7 @@ saveGame.mountNewWorldButton(async () => {
 });
 
 const startEl = document.getElementById('start')!;
-new Lobby(startEl, net, async () => {
+const lobby = new Lobby(startEl, net, async () => {
   // Pantalla completa primero: el navegador solo lo permite justo después de pulsar.
   if (input.isTouch) {
     try {
@@ -727,6 +728,25 @@ new Lobby(startEl, net, async () => {
 });
 // Selector de modo y dificultad dentro de la pantalla de inicio, debajo del nombre.
 mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
+
+// Online (v0.8): cuenta de Google, guardado en la nube, amigos y partidas por internet con relé.
+// Solo si hay configuración de Firebase (src/online/firebaseConfig.ts). Sin ella todo sigue como antes.
+lobby.players = () => [net.myName, ...remotePlayers.list().map((p) => p.name)];
+const online = mountOnline(startEl, lobby, SAVE_SLOT, {
+  nick: () => myName(),
+  currentSave: async () => (playing && !isGuest && game ? collect() : saveGame.load(SAVE_SLOT)),
+  writeLocalSave: (data) => saveGame.save(SAVE_SLOT, data),
+  playingOwn: () => playing && !isGuest,
+  playing: () => playing,
+  onRelay: () => {
+    net.onProgress?.('Conectando por otro camino…', null);
+    netStatus.textContent = 'Conectando por otro camino…';
+    window.setTimeout(() => { if (netStatus.textContent === 'Conectando por otro camino…') netStatus.textContent = ''; }, 6000);
+  },
+});
+void online.ready.then((svc) => {
+  if (svc) net.peerFactory = (id) => svc.makePeer(id, net.defaultPeerFactory);
+});
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -827,7 +847,7 @@ if (new URLSearchParams(location.search).has('debug')) {
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }
 if (new URLSearchParams(location.search).has('prueba')) {
-  Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, entitySync, ctx, game: () => game } });
+  Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, entitySync, ctx, game: () => game, online: () => online.ready } });
 }
 
 // Instalable (PWA): el service worker guarda el juego para abrirlo sin red tras la primera vez.

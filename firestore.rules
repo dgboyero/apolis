@@ -1,0 +1,32 @@
+rules_version = '2';
+// Apolis: solo las cuentas de la familia (lista allowed, la rellena papá en la consola).
+// Ningún correo escrito aquí.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function allowed() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/allowed/$(request.auth.token.email.lower()));
+    }
+    // Perfil y mundos de cada jugador: solo su dueño.
+    match /users/{uid}/{document=**} {
+      allow read, write: if allowed() && request.auth.uid == uid;
+    }
+    // Códigos de familia para añadir amigos: cada uno crea y cambia solo el suyo, los demás de la familia lo leen.
+    match /codes/{code} {
+      allow read: if allowed();
+      allow create: if allowed() && request.resource.data.uid == request.auth.uid
+        && code.matches('^[A-Z]{6}$') && request.resource.data.keys().hasOnly(['uid', 'nick', 't']);
+      allow update: if allowed() && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid && request.resource.data.keys().hasOnly(['uid', 'nick', 't']);
+      allow delete: if allowed() && resource.data.uid == request.auth.uid;
+    }
+    // La lista de permitidos solo se toca desde la consola.
+    match /allowed/{email} {
+      allow read, write: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

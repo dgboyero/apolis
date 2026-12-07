@@ -36,5 +36,17 @@ Preparación desde ya: todo cambio del mundo pasa por `World.set` (un único pun
 Riesgos: algunas redes móviles bloquean la conexión directa (hace falta un servidor TURN, gratuito con límites). Se prueba primero en la wifi de casa.
 
 ## Privacidad (usuarios menores)
-- Sin cuentas, sin datos personales, sin analítica ni anuncios.
-- Nombres de jugador elegidos en el propio juego, guardados solo en el dispositivo.
+- Sin analítica ni anuncios. Sin chat.
+- Desde v0.8 (D-005): cuenta de Google opcional, solo para las 4 cuentas de la familia (lista de permitidos en la consola de Firebase, sin correos en el repositorio). En el juego solo se ve el apodo que elige el niño, nunca el nombre ni el correo de Google.
+- Sin cuenta el juego funciona igual que antes (guardado en el móvil y multijugador por PeerJS).
+
+## Online (v0.8)
+- src/online/firebaseConfig.ts: configuración pública. Con null no se carga nada online.
+- src/online/OnlineUi.ts: botones del inicio («Entrar con Google», «Amigos», «Salir»), pregunta nube o móvil. Carga Online.ts con import dinámico.
+- src/online/Online.ts: Auth (signInWithPopup), Firestore users/{uid}/profile/main (claves apolis.* de localStorage, apodo, código de familia, amigos) y users/{uid}/worlds/{ranura} (metadatos) con parts/{n} (partida comprimida, el mundo como diferencia con la semilla, trozos de 900 KB). Sube cada 2 minutos, al ocultar la pestaña y al salir, solo si cambió. IndexedDB sigue siendo la copia principal.
+- src/online/FirePeer.ts: transporte propio para Net (interfaz src/net/Transport.ts). Señalización WebRTC por Realtime Database (rooms/{CÓDIGO}/sig) y, si WebRTC no abre en 8 s, relé por rooms/{CÓDIGO}/relay en lotes de 100 ms (10 escrituras por segundo como mucho, solo la última posición de cada jugador por lote).
+- src/online/DualPeer.ts: el anfitrión con cuenta abre la sala en Firebase y además en PeerJS con el mismo código (un amigo sin cuenta entra por wifi). El invitado con cuenta busca en Firebase y, si no está, en PeerJS.
+- Presencia en presence/{uid} (apodo y sala, se borra sola al desconectar). Amigos solo por código de familia de 6 letras (codes/{CÓDIGO}).
+- Las posiciones para el mapa viajan por el canal de juego (WebRTC o relé), no se escriben aparte en la base de datos para no gastar el cupo gratuito.
+- Reglas: firestore.rules y database.rules.json (pasos para la consola en projects/apolis/work/FIREBASE-PASOS.md del workspace).
+- Pruebas: npm test (diferencias y compresión). Emuladores: tools con Java portátil, `firebase emulators:start` y la URL con ?prueba&emu&fakeuser=correo (cuenta de mentira solo contra los emuladores), ?relay fuerza el relé.

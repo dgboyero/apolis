@@ -14,13 +14,14 @@ const CHUNK_BYTES = 64 * 1024;
 const HIGH_WATER_BYTES = 1024 * 1024;
 const PEERJS_PACKET = 16_300;
 const FLOW_WAIT_MS = 25;
-const CONNECTION_TIMEOUT_MS = 15_000;
+const CONNECTION_TIMEOUT_MS = 20_000;
 // Si deja de llegar el mundo durante este tiempo, se reintenta.
 const STALL_TIMEOUT_MS = 15_000;
 const MAX_RETRIES = 2;
 const POSITION_INTERVAL_MS = 100;
 const MAX_POSITION_BACKLOG = 32 * 1024;
-const MAX_GUESTS = 2;
+// Hasta 4 jugadores: el anfitrión y 3 invitados (la familia entera).
+const MAX_GUESTS = 3;
 
 const TEXT_TIMEOUT = 'No se ha podido conectar. Probad los dos con el mismo wifi.';
 // Servidores STUN públicos de Google: ayudan a que los dos móviles se encuentren a través del router.
@@ -37,6 +38,7 @@ const PEER_OPTIONS = {
 const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy', 'pick', 'hunt']);
 // Estos se pueden perder sin problema: el siguiente los sustituye.
 const DROPPABLE = new Set(['pos', 'mobs', 'time']);
+const TEXT_NOT_FOUND = 'No encontramos esa partida. Mira bien las cuatro letras';
 export const TEXT_PRIVATE = 'Esta partida es privada. Pídele a papá que te dé permiso';
 const TEXT_RETRY = 'Se cortó la conexión. Probando otra vez…';
 
@@ -217,7 +219,8 @@ export class Net {
   private name = 'Explorador';
   // Cómo se crean las conexiones. Por defecto PeerJS (mismo wifi o redes sin CGNAT).
   // Con la cuenta de Google, src/online pone su transporte propio con relé por Firebase.
-  peerFactory: PeerFactory = (id) => (id ? new Peer(id, PEER_OPTIONS) : new Peer(PEER_OPTIONS)) as unknown as PeerLike;
+  readonly defaultPeerFactory: PeerFactory = (id) => (id ? new Peer(id, PEER_OPTIONS) : new Peer(PEER_OPTIONS)) as unknown as PeerLike;
+  peerFactory: PeerFactory = this.defaultPeerFactory;
 
   constructor(
     private readonly world: World,
@@ -319,7 +322,13 @@ export class Net {
     if (clean.length !== 4 || normalizeCode(clean) !== clean) {
       throw new Error('Escribe las cuatro letras del código');
     }
-    await this.start('guest', clean, name);
+    try {
+      await this.start('guest', clean, name);
+    } catch (error) {
+      // Con la cuenta se busca primero en Firebase. Si la partida no está allí, puede ser de PeerJS (amigo sin cuenta).
+      if (this.peerFactory === this.defaultPeerFactory || !(error instanceof Error) || error.message !== TEXT_NOT_FOUND) throw error;
+      await this.start('guest', clean, name, this.defaultPeerFactory);
+    }
   }
 
   close(): void {
@@ -327,14 +336,14 @@ export class Net {
     if (session) this.stop(session, new Error('La partida se cerró'), false);
   }
 
-  private start(role: Role, code: string, name: string): Promise<void> {
+  private start(role: Role, code: string, name: string, factory: PeerFactory = this.peerFactory): Promise<void> {
     if (this.session) return Promise.reject(new Error('Ya tienes una partida abierta'));
     this.setName(name);
     return new Promise<void>((resolve, reject) => {
       const id = `apolis-${code}`;
       let peer: PeerLike;
       try {
-        peer = this.peerFactory(role === 'host' ? id : null);
+        peer = factory(role === 'host' ? id : null);
       } catch (error) {
         reject(error instanceof Error ? error : new Error(TEXT_TIMEOUT));
         return;
@@ -370,7 +379,7 @@ export class Net {
         if (error.type === 'unavailable-id' && role === 'host') {
           this.stop(session, new CodeInUse('No se pudo reservar un código'));
         } else if (error.type === 'peer-unavailable') {
-          this.stop(session, new Error('No encontramos esa partida. Mira bien las cuatro letras'));
+          this.stop(session, new Error(TEXT_NOT_FOUND));
         } else if (error.type === 'private') {
           this.stop(session, new Error(TEXT_PRIVATE));
         } else if (error.type === 'network' || error.type === 'server-error') {
