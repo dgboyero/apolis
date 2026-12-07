@@ -44,6 +44,14 @@ export function injectFunStyles(): void {
     .fun-btn .fun-cap{font:700 11px system-ui;margin-top:2px}
     .fun-ctx.lock{background:#7b5cff}
     body.fun-open #touch{display:none!important}
+    .fun-race-arrow{position:absolute;top:128px;left:50%;transform:translateX(-50%);font:900 46px system-ui;color:#ffd23f;
+      text-shadow:0 0 6px #000,0 0 2px #000;pointer-events:none;z-index:15;line-height:1}
+    .fun-race-arrow[hidden]{display:none}
+    .fun-look-top{display:flex;gap:14px;align-items:center}
+    .fun-look-preview{width:96px;height:120px;background:rgba(255,255,255,.08);border-radius:14px;flex:0 0 auto}
+    .fun-card.shop{flex:0 1 128px}
+    .fun-card.shop.off .big{filter:grayscale(1) brightness(.6)}
+    .fun-ctx.home{background:#3d5afe}
     .fun-sub{margin:10px 0 6px;font:800 17px system-ui;color:#ffd23f}
     .fun-card.sticker{flex:0 1 120px}
     .fun-card.sticker.off .big{filter:grayscale(1) brightness(.55)}

@@ -82,6 +82,11 @@ export class RemotePlayers {
     return this.avatars.get(id)?.name || null;
   }
 
+  // Grupo del muñeco de un jugador (para ponerle la ropa de src/fun/).
+  avatarGroup(id: string): THREE.Group | null {
+    return this.avatars.get(id)?.group ?? null;
+  }
+
   // Dónde está cada jugador remoto (último dato recibido).
   positionOf(id: string): THREE.Vector3 | null {
     return this.avatars.get(id)?.target ?? null;

@@ -7,6 +7,8 @@ import { Pet, RemotePets, PET_INFO, PET_KINDS } from './Pet';
 import { injectFunStyles, funButton, setFunVolume } from './ui';
 import { Stars } from './Stars';
 import { Album } from './Album';
+import { Wardrobe } from './Wardrobe';
+import { Furniture } from './Furniture';
 
 // Pestaña del panel de diversión (botón 🎉): cada módulo pone la suya.
 export interface FunTab {
@@ -98,9 +100,11 @@ export class Fun {
     addContextButton(ctx.hud, this.patBtn);
     addContextButton(ctx.hud, this.feedBtn);
 
-    this.addTab({ id: 'pet', icon: '🐾', label: 'Mascota', render: (b) => this.renderPet(b) });
+    this.addTab({ id: 'pet', icon: '🐶', label: 'Mascota', render: (b) => this.renderPet(b) });
     this.addTab({ id: 'stars', icon: '⭐', label: 'Estrellas', render: (b) => this.stars.render(b) });
     this.listeners.add((n) => { if (n === 'star') this.refreshBadge(); });
+    new Wardrobe(this);
+    new Furniture(this);
     this.album = new Album(this);
     this.refreshBadge();
   }
