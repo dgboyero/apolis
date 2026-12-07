@@ -12,7 +12,7 @@ const CHUNK_BYTES = 64 * 1024;
 const HIGH_WATER_BYTES = 1024 * 1024;
 const PEERJS_PACKET = 16_300;
 const FLOW_WAIT_MS = 25;
-const CONNECTION_TIMEOUT_MS = 20_000;
+const CONNECTION_TIMEOUT_MS = 15_000;
 // Si deja de llegar el mundo durante este tiempo, se reintenta.
 const STALL_TIMEOUT_MS = 15_000;
 const MAX_RETRIES = 2;
@@ -20,7 +20,21 @@ const POSITION_INTERVAL_MS = 100;
 const MAX_POSITION_BACKLOG = 32 * 1024;
 const MAX_GUESTS = 2;
 
-const TEXT_TIMEOUT = 'El otro móvil no contesta. Mirad que los dos tengáis internet y probad otra vez';
+const TEXT_TIMEOUT = 'No se ha podido conectar. Probad los dos con el mismo wifi.';
+// Servidores STUN públicos de Google: ayudan a que los dos móviles se encuentren a través del router.
+const PEER_OPTIONS = {
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+    ],
+  },
+};
+// Mensajes de juego (monstruos, animales, cofres, hora) que reparte EntitySync.
+const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy']);
+// Estos se pueden perder sin problema: el siguiente los sustituye.
+const DROPPABLE = new Set(['pos', 'mobs', 'time']);
 const TEXT_RETRY = 'Se cortó la conexión. Probando otra vez…';
 
 export interface Pose {
@@ -69,9 +83,14 @@ interface FlagMessage {
   z: number;
 }
 
+export interface GameMessage {
+  t: string;
+  [key: string]: unknown;
+}
+
 type Message =
   | WelcomeMessage | WorldMessage | BlockMessage | PositionMessage | FlagMessage
-  | { t: 'bye'; id: string };
+  | { t: 'bye'; id: string } | GameMessage;
 type Role = 'host' | 'guest';
 
 interface Snapshot {
@@ -177,6 +196,8 @@ export class Net {
   getMeta: (() => unknown) | null = null;
   // Invitado: datos extra recibidos del anfitrión.
   hostMeta: unknown = null;
+  // Mensajes de juego recibidos (from es el id del jugador que lo manda, en el invitado siempre el anfitrión).
+  onGame: ((message: GameMessage, from: string) => void) | null = null;
   private session: Session | null = null;
   private roomSeed: number;
   private flags: Flags | null = null;
@@ -203,6 +224,31 @@ export class Net {
   // Verdadero mientras juegas en la partida de otro: entonces no se guarda nada.
   get isGuest(): boolean {
     return this.session?.role === 'guest';
+  }
+
+  // Verdadero si has creado la partida y ya está abierta.
+  get isHost(): boolean {
+    return this.session?.role === 'host' && !this.session.pending;
+  }
+
+  // Ids de los invitados que ya están jugando (solo en el anfitrión).
+  get guestIds(): string[] {
+    const session = this.session;
+    if (!session || session.role !== 'host') return [];
+    return Array.from(session.links, ([id, link]) => (link.active ? id : '')).filter(Boolean);
+  }
+
+  // Manda un mensaje de juego a un jugador concreto o a todos.
+  sendGame(message: GameMessage, to?: string): void {
+    const session = this.session;
+    if (!session || session.pending || !GAME_TYPES.has(message.t)) return;
+    if (to === undefined) {
+      this.broadcast(session, message);
+      return;
+    }
+    const link = session.links.get(to);
+    if (link?.active) this.send(link.connection, message);
+    else if (link?.sending && !DROPPABLE.has(message.t)) link.queue.push(message);
   }
 
   get myName(): string {
@@ -270,7 +316,7 @@ export class Net {
     this.setName(name);
     return new Promise<void>((resolve, reject) => {
       const id = `apolis-${code}`;
-      const peer = role === 'host' ? new Peer(id) : new Peer();
+      const peer = role === 'host' ? new Peer(id, PEER_OPTIONS) : new Peer(PEER_OPTIONS);
       const session: Session = {
         peer, role, hostId: id, name: this.name, color: 0, links: new Map(),
         pending: { resolve, reject }, timer: 0, positions: 0, retries: 0,
@@ -306,7 +352,7 @@ export class Net {
         } else if (error.type === 'network' || error.type === 'server-error') {
           this.stop(session, new Error('No hay conexión a internet. Prueba otra vez en un momento'));
         } else {
-          this.stop(session, new Error('No se pudo conectar a la partida'));
+          this.stop(session, new Error(TEXT_TIMEOUT));
         }
       });
       peer.on('disconnected', () => {
@@ -476,6 +522,8 @@ export class Net {
       }
       this.players.receive(position);
       if (session.role === 'host') this.broadcast(session, position, position.id);
+    } else if (typeof message.t === 'string' && GAME_TYPES.has(message.t)) {
+      this.onGame?.(message as GameMessage, link.connection.peer);
     } else if (message.t === 'flag') {
       const { n, x, y, z } = message;
       if (typeof n !== 'string' || !isInt(x) || !isInt(y) || !isInt(z) || !this.world.inBounds(x, y, z)) return;
@@ -551,6 +599,7 @@ export class Net {
     if (!pending) return;
     session.pending = null;
     window.clearTimeout(session.timer);
+    this.notice('');
     session.positions = window.setInterval(() => {
       if (this.session !== session) return;
       const pose = this.getPose();
@@ -565,13 +614,13 @@ export class Net {
     for (const [id, link] of session.links) {
       if (id === except) continue;
       if (link.active) this.send(link.connection, message);
-      else if (link.sending && message.t !== 'pos') link.queue.push(message);
+      else if (link.sending && !DROPPABLE.has(message.t)) link.queue.push(message);
     }
   }
 
   private send(connection: DataConnection, message: Message): void {
     if (!connection.open) return;
-    if (message.t === 'pos' && backlog(connection) > MAX_POSITION_BACKLOG) return;
+    if (DROPPABLE.has(message.t) && backlog(connection) > MAX_POSITION_BACKLOG) return;
     void connection.send(message);
   }
 
@@ -601,7 +650,10 @@ export class Net {
     session.links.clear();
     session.peer.destroy();
     this.players.clear();
-    if (session.pending) session.pending.reject(error);
-    else if (showNotice) this.notice(error.message);
+    if (session.pending) {
+      // El aviso de no poder conectar se ve también fuera de la pantalla de inicio.
+      if (error.message === TEXT_TIMEOUT) this.notice(error.message);
+      session.pending.reject(error);
+    } else if (showNotice) this.notice(error.message);
   }
 }

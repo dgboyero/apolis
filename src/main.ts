@@ -17,6 +17,7 @@ import { SaveGame, SaveData } from './save/SaveGame';
 import { Lobby } from './net/Lobby';
 import { Net, playerName } from './net/Net';
 import { RemotePlayers } from './net/RemotePlayers';
+import { EntitySync } from './net/EntitySync';
 import { Flags, mountFlagButtons } from './net/Flags';
 import { loadSettings, mountSettings } from './game/Settings';
 import type { GameContext } from './game/GameContext';
@@ -177,13 +178,15 @@ let gameSeed = world.seed;
 
 function buildGame(save: SaveData | null, guest: boolean): Game {
   const extras = save?.extras ?? {};
+  // En partida de un amigo, aldea, corral, cofres, estructuras, temporada y portales llegan con el mundo.
+  const meta = guest ? (net.hostMeta as {
+    structures?: unknown; seasonal?: unknown; portals?: unknown; village?: unknown; animals?: unknown; chests?: unknown;
+  } | null) : null;
   const shop = new Shop(ctx);
-  const village = new Village(ctx, (id) => shop.open(id), extras.village);
+  const village = new Village(ctx, (id) => shop.open(id), guest ? meta?.village : extras.village);
   // Estructuras: se construyen una sola vez por mundo. Al cargar se recuperan sus posiciones.
   // En partida de un amigo no se construye nada (el mundo es suyo).
   let structures: StructuresSave | null = null;
-  // En partida de un amigo, las posiciones de estructuras, temporada y portales llegan con el mundo.
-  const meta = guest ? (net.hostMeta as { structures?: unknown; seasonal?: unknown; portals?: unknown } | null) : null;
   const guestStructures = !!meta && restoreStructures(ctx, meta.structures);
   if (!guest) {
     if (!restoreStructures(ctx, extras.structures)) buildStructures(ctx, gameSeed);
@@ -205,7 +208,7 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     season: new SeasonEvents(ctx),
     seasonal: guest && !meta?.seasonal ? null : new SeasonalCharacters(ctx),
     bestiary: new Bestiary(ctx),
-    animals: new Animals(ctx),
+    animals: new Animals(ctx, guest ? meta?.animals ?? null : undefined),
     shippingBin: new ShippingBin(ctx),
     chapters: new Chapters(ctx, (choice) => void playChapter(choice)),
   };
@@ -222,6 +225,7 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
   }
   // Portales a los capítulos: una vez por mundo (también en partidas antiguas).
   if (guest) {
+    g.crafting.chests.deserialize(meta?.chests);
     if (meta?.seasonal) g.seasonal?.deserialize(meta.seasonal);
     g.chapters.restore(meta?.portals);
   } else if (!g.chapters.restore(extras.portals)) {
@@ -229,6 +233,8 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
   }
   applyArmor(ctx);
   inventory.onChange(() => applyArmor(ctx));
+  // Multijugador: el anfitrión mueve monstruos y animales y guarda los cofres. El invitado ve copias.
+  entitySync.attach({ ctx, monsters: g.monsters, bestiary: g.bestiary, animals: g.animals, chests: g.crafting.chests }, guest);
   return g;
 }
 
@@ -265,6 +271,7 @@ const net = new Net(
   remotePlayers,
   (message) => (netStatus.textContent = message),
 );
+const entitySync = new EntitySync(net, remotePlayers);
 // El anfitrión monta su partida antes de mandar el mundo: así el amigo recibe aldea y estructuras
 // aunque se una antes de que el anfitrión pulse Entrar.
 net.beforeSend = () => {
@@ -272,6 +279,8 @@ net.beforeSend = () => {
 };
 net.getMeta = () => (game ? {
   structures: game.structures, seasonal: game.seasonal?.serialize(), portals: game.chapters.serialize(),
+  village: { placement: game.village.serialize().placement }, animals: game.animals.serialize().origin,
+  chests: game.crafting.chests.serialize(),
 } : null);
 
 // Banderas: una por jugador, se ven y se mueven en todos los móviles de la partida.
@@ -692,6 +701,7 @@ function frame(): void {
   clockUi.update();
   cropMesh.update();
   remotePlayers.update(dt);
+  entitySync.update(dt);
   flags.update(performance.now() / 1000);
 
   camera.position.copy(player.eye());
@@ -713,5 +723,5 @@ if (new URLSearchParams(location.search).has('debug')) {
   Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game } });
 }
 if (new URLSearchParams(location.search).has('prueba')) {
-  Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, game: () => game } });
+  Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, entitySync, ctx, game: () => game } });
 }

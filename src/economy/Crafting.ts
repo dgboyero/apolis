@@ -100,6 +100,7 @@ export class Crafting {
     private readonly selectBlock: (block: Block) => void,
   ) {
     this.chests = new Chests(ctx);
+    this.chests.onRemoteChange = () => this.scheduleRefresh();
     this.panel = new EconomyPanel(ctx.hud, 'apolis-backpack');
 
     const actions = document.createElement('div');
