@@ -1,4 +1,5 @@
 import { DayNight } from './DayNight';
+import { SEASONS, seasonOf, dayInSeason } from '../granja/seasons';
 
 const SLEEP_MIN_HOUR = 20;
 const NOTICE_DURATION_MS = 2500;
@@ -25,7 +26,8 @@ export class Clock {
       flexDirection: 'column',
       alignItems: 'flex-end',
       gap: '8px',
-      pointerEvents: 'auto',
+      // La columna no recoge toques (es más ancha que el botón y tapaba el selector de semillas). El botón sí.
+      pointerEvents: 'none',
       zIndex: '20',
     });
 
@@ -77,6 +79,7 @@ export class Clock {
       this.handleSleep();
     });
 
+    this.sleepBtn.style.pointerEvents = 'auto';
     this.root.append(this.badge, this.sleepBtn, this.notice);
     parent.appendChild(this.root);
     this.update();
@@ -86,7 +89,9 @@ export class Clock {
     const icon = this.dayNight.isNight ? '🌙' : '☀️';
     const hh = String(this.dayNight.hour).padStart(2, '0');
     const mm = String(this.dayNight.minute).padStart(2, '0');
-    const label = `${icon} Día ${this.dayNight.day} · ${hh}:${mm}`;
+    // Estación y día dentro de ella (7 días por estación).
+    const season = SEASONS[seasonOf(this.dayNight.day)];
+    const label = `${icon} ${season.emoji} ${season.name} ${dayInSeason(this.dayNight.day)}/7 · ${hh}:${mm}`;
 
     if (label !== this.lastLabel) {
       this.badge.textContent = label;

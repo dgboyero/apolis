@@ -5,8 +5,20 @@ import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
 import { lerpAngle, type SyncEntity } from '../mobs/MobSupport';
 
-export type AnimalKind = 'chicken' | 'cow';
-export type FarmProduct = 'egg' | 'milk';
+export type AnimalKind = 'chicken' | 'cow' | 'pig' | 'sheep';
+export type FarmProduct = 'egg' | 'milk' | 'truffle' | 'wool';
+const KINDS: readonly AnimalKind[] = ['chicken', 'cow', 'pig', 'sheep'];
+const PRODUCTS: Record<AnimalKind, FarmProduct> = { chicken: 'egg', cow: 'milk', pig: 'truffle', sheep: 'wool' };
+const PICK_TEXT: Record<FarmProduct, string> = {
+  egg: '¡Has recogido un huevo!', milk: '¡Has recogido leche!', truffle: '¡Una trufa! El cerdo la encontró', wool: '¡Has recogido lana!',
+};
+export const pickText = (item: string): string => PICK_TEXT[item as FarmProduct] ?? '¡Recogido!';
+// Números de red: animales 0, 1, 4, 5 y productos 2, 3, 6, 7.
+const ANIMAL_NET: Record<AnimalKind, number> = { chicken: 0, cow: 1, pig: 4, sheep: 5 };
+const DROP_NET: Record<FarmProduct, number> = { egg: 2, milk: 3, truffle: 6, wool: 7 };
+const isKind = (k: unknown): k is AnimalKind => KINDS.includes(k as AnimalKind);
+const isProduct = (p: unknown): p is FarmProduct => typeof p === 'string' && p in PRODUCTS_SET;
+const PRODUCTS_SET: Record<string, true> = { egg: true, milk: true, truffle: true, wool: true };
 
 interface CorralOrigin {
   x: number;
@@ -43,12 +55,11 @@ interface SerializedAnimals {
   origin: CorralOrigin;
   animals: Array<{ kind: AnimalKind; x: number; z: number; fed: boolean }>;
   drops: Array<{ item: FarmProduct; x: number; z: number }>;
+  // Trigo guardado en el comedero (v0.8, opcional).
+  feeder?: number;
 }
 
 const CORRAL_HALF = 5;
-// En la sincronización, los huevos y la leche van como tipos 2 y 3 (las gallinas y vacas son 0 y 1).
-const KIND_EGG = 2;
-const KIND_MILK = 3;
 // El invitado esconde un huevo recogido mientras espera la respuesta del anfitrión.
 const PICK_WAIT = 3;
 const MAX_DROPS = 40;
@@ -63,6 +74,11 @@ const MAT_BROWN = new THREE.MeshLambertMaterial({ color: 0x5c3d2e });
 const MAT_PINK = new THREE.MeshLambertMaterial({ color: 0xf2b5c4 });
 const MAT_BLUE = new THREE.MeshLambertMaterial({ color: 0x4ea8de });
 const MAT_FED = new THREE.MeshLambertMaterial({ color: 0xffd54f });
+const MAT_SNOUT = new THREE.MeshLambertMaterial({ color: 0xe48aa0 });
+const MAT_WOOL = new THREE.MeshLambertMaterial({ color: 0xf4f1ea });
+const MAT_FACE = new THREE.MeshLambertMaterial({ color: 0x3d3027 });
+const MAT_TROUGH = new THREE.MeshLambertMaterial({ color: 0x8d5524 });
+const MAT_HAY = new THREE.MeshLambertMaterial({ color: 0xf2c94c });
 
 function addBox(
   parent: THREE.Group,
@@ -116,8 +132,50 @@ function buildCowMesh(): { mesh: THREE.Group; fedMark: THREE.Mesh } {
   return { mesh, fedMark };
 }
 
+function buildPigMesh(): { mesh: THREE.Group; fedMark: THREE.Mesh } {
+  const mesh = new THREE.Group();
+  addBox(mesh, MAT_PINK, 0, 0.5, 0, 0.62, 0.48, 0.95);
+  addBox(mesh, MAT_PINK, 0, 0.62, 0.58, 0.46, 0.42, 0.36);
+  addBox(mesh, MAT_SNOUT, 0, 0.56, 0.79, 0.24, 0.16, 0.08);
+  addBox(mesh, MAT_DARK, -0.12, 0.72, 0.77, 0.06, 0.06, 0.03);
+  addBox(mesh, MAT_DARK, 0.12, 0.72, 0.77, 0.06, 0.06, 0.03);
+  addBox(mesh, MAT_SNOUT, -0.16, 0.88, 0.55, 0.1, 0.1, 0.06);
+  addBox(mesh, MAT_SNOUT, 0.16, 0.88, 0.55, 0.1, 0.1, 0.06);
+  for (const [lx, lz] of [[-0.2, 0.3], [0.2, 0.3], [-0.2, -0.3], [0.2, -0.3]]) addBox(mesh, MAT_SNOUT, lx, 0.14, lz, 0.14, 0.28, 0.14);
+  const fedMark = addBox(mesh, MAT_FED, 0, 1.15, 0, 0.18, 0.18, 0.18);
+  fedMark.visible = false;
+  return { mesh, fedMark };
+}
+
+function buildSheepMesh(): { mesh: THREE.Group; fedMark: THREE.Mesh } {
+  const mesh = new THREE.Group();
+  addBox(mesh, MAT_WOOL, 0, 0.6, 0, 0.7, 0.56, 0.95);
+  addBox(mesh, MAT_FACE, 0, 0.74, 0.58, 0.32, 0.34, 0.3);
+  addBox(mesh, MAT_WOOL, 0, 0.94, 0.55, 0.36, 0.12, 0.3);
+  addBox(mesh, MAT_DARK, -0.09, 0.78, 0.74, 0.06, 0.06, 0.03);
+  addBox(mesh, MAT_DARK, 0.09, 0.78, 0.74, 0.06, 0.06, 0.03);
+  for (const [lx, lz] of [[-0.2, 0.3], [0.2, 0.3], [-0.2, -0.3], [0.2, -0.3]]) addBox(mesh, MAT_FACE, lx, 0.16, lz, 0.13, 0.32, 0.13);
+  const fedMark = addBox(mesh, MAT_FED, 0, 1.25, 0, 0.18, 0.18, 0.18);
+  fedMark.visible = false;
+  return { mesh, fedMark };
+}
+
+const BUILDERS: Record<AnimalKind, () => { mesh: THREE.Group; fedMark: THREE.Mesh }> = {
+  chicken: buildChickenMesh, cow: buildCowMesh, pig: buildPigMesh, sheep: buildSheepMesh,
+};
+
 function buildDropMesh(item: FarmProduct): THREE.Group {
   const group = new THREE.Group();
+  if (item === 'truffle') {
+    addBox(group, MAT_BROWN, 0, 0, 0, 0.3, 0.24, 0.3);
+    addBox(group, MAT_DARK, 0.06, 0.1, 0.04, 0.12, 0.08, 0.12);
+    return group;
+  }
+  if (item === 'wool') {
+    addBox(group, MAT_WOOL, 0, 0, 0, 0.34, 0.26, 0.34);
+    addBox(group, MAT_WOOL, 0.08, 0.14, -0.04, 0.2, 0.16, 0.2);
+    return group;
+  }
   if (item === 'egg') {
     addBox(group, MAT_CREAM, 0, 0, 0, 0.26, 0.32, 0.26);
   } else {
@@ -138,10 +196,16 @@ export class Animals {
   private nearbyUnfed: AnimalEntity | null = null;
   private elapsed = 0;
   private nextId = 1;
+  // Comedero: trigo guardado que los animales comen solos cada mañana.
+  private feeder = 0;
+  private readonly feederMesh = new THREE.Group();
+  private readonly hay: THREE.Mesh;
+  private readonly feederBtn: HTMLButtonElement;
   // Invitado en partida de otro: los animales los mueve el anfitrión. Dar de comer y comprar se le piden a él.
   readonly replica: boolean;
   onRemoteFeed: ((id: number) => void) | null = null;
   onRemoteBuy: ((kind: AnimalKind) => void) | null = null;
+  // El comedero lo llena cada uno en su partida (en la de un amigo no se ve el botón).
   onRemotePick: ((id: number) => void) | null = null;
   // Invitado: huevos ya pedidos al anfitrión, con el tiempo que queda para darlos por perdidos.
   private readonly picked = new Map<number, number>();
@@ -165,12 +229,29 @@ export class Animals {
 
     this.feedBtn = this.buildFeedButton();
     addContextButton(ctx.hud, this.feedBtn);
+    // Comedero junto a la entrada del corral.
+    addBox(this.feederMesh, MAT_TROUGH, 0, 0.2, 0, 0.5, 0.4, 1.6);
+    this.hay = addBox(this.feederMesh, MAT_HAY, 0, 0.36, 0, 0.36, 0.14, 1.4);
+    this.hay.visible = false;
+    this.group.add(this.feederMesh);
+    this.placeFeeder();
+    this.feederBtn = document.createElement('button');
+    this.feederBtn.type = 'button';
+    this.feederBtn.style.cssText = this.feedBtn.style.cssText;
+    this.feederBtn.id = 'btn-feeder';
+    this.feederBtn.style.background = '#8d5524';
+    this.feederBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.fillFeeder();
+    });
+    addContextButton(ctx.hud, this.feederBtn);
     ctx.inventory.onChange(() => this.consumeBoughtAnimals());
   }
 
   addAnimal(kind: AnimalKind, x?: number, z?: number, fed = false): void {
     const spot = x !== undefined && z !== undefined ? { x, z } : this.randomSpot();
-    const visual = kind === 'chicken' ? buildChickenMesh() : buildCowMesh();
+    const visual = BUILDERS[kind]();
     visual.mesh.position.set(spot.x, this.origin.y, spot.z);
     visual.fedMark.visible = fed;
     this.group.add(visual.mesh);
@@ -197,11 +278,16 @@ export class Animals {
     // En partida de otro, los huevos y la leche los pone el anfitrión.
     if (this.replica) return;
     for (const animal of this.animals) {
+      // Si no le diste de comer, come del comedero (si queda trigo).
+      if (!animal.fed && this.feeder > 0) {
+        this.feeder -= 1;
+        animal.fed = true;
+      }
       const amount = animal.fed ? 2 : 1;
       animal.fed = false;
       animal.fedMark.visible = false;
 
-      const product: FarmProduct = animal.kind === 'chicken' ? 'egg' : 'milk';
+      const product: FarmProduct = PRODUCTS[animal.kind];
       for (let i = 0; i < amount; i++) {
         if (this.drops.length >= MAX_DROPS) break;
         const offsetX = (Math.random() - 0.5) * 1.4;
@@ -214,11 +300,11 @@ export class Animals {
   // Anfitrión: animales para mandar a los demás (state 1 si ha comido).
   syncList(): SyncEntity[] {
     const list: SyncEntity[] = this.animals.map((a) => ({
-      id: a.id, kind: a.kind === 'chicken' ? 0 : 1, x: a.x, y: this.origin.y, z: a.z, rot: a.yaw, state: a.fed ? 1 : 0,
+      id: a.id, kind: ANIMAL_NET[a.kind], x: a.x, y: this.origin.y, z: a.z, rot: a.yaw, state: a.fed ? 1 : 0,
     }));
     // También los huevos y la leche: así nadie recoge uno que ya no está.
     for (const d of this.drops) {
-      list.push({ id: d.id, kind: d.item === 'egg' ? KIND_EGG : KIND_MILK, x: d.x, y: this.origin.y, z: d.z, rot: 0, state: 0 });
+      list.push({ id: d.id, kind: DROP_NET[d.item], x: d.x, y: this.origin.y, z: d.z, rot: 0, state: 0 });
     }
     return list;
   }
@@ -228,8 +314,9 @@ export class Animals {
     const seen = new Set<number>();
     const seenDrops = new Set<number>();
     for (const entry of list) {
-      if (entry.kind === KIND_EGG || entry.kind === KIND_MILK) {
-        const item: FarmProduct = entry.kind === KIND_EGG ? 'egg' : 'milk';
+      const dropItem = (Object.keys(DROP_NET) as FarmProduct[]).find((p) => DROP_NET[p] === entry.kind);
+      if (dropItem) {
+        const item: FarmProduct = dropItem;
         if (this.picked.has(entry.id)) continue;
         seenDrops.add(entry.id);
         const drop = this.drops.find((d) => d.id === entry.id);
@@ -239,7 +326,7 @@ export class Animals {
         }
         continue;
       }
-      const kind: AnimalKind = entry.kind === 1 ? 'cow' : 'chicken';
+      const kind: AnimalKind = KINDS.find((k) => ANIMAL_NET[k] === entry.kind) ?? 'chicken';
       seen.add(entry.id);
       let animal = this.animals.find((a) => a.id === entry.id);
       if (!animal || animal.kind !== kind) {
@@ -355,7 +442,7 @@ export class Animals {
           this.onRemotePick?.(drop.id);
         } else {
           this.ctx.inventory.add(drop.item, 1);
-          this.ctx.say(drop.item === 'egg' ? '¡Has recogido un huevo!' : '¡Has recogido leche!');
+          this.ctx.say(PICK_TEXT[drop.item]);
         }
       }
     }
@@ -365,6 +452,11 @@ export class Animals {
     }
 
     this.updateFeedButton();
+    this.hay.visible = this.feeder > 0;
+    const fp = this.feederMesh.position;
+    const near = (playerPos.x - fp.x) ** 2 + (playerPos.z - fp.z) ** 2 < 2.6 * 2.6 && Math.abs(playerPos.y - fp.y) < 2.5;
+    this.feederBtn.style.display = near && !this.replica ? 'block' : 'none';
+    if (near) this.feederBtn.textContent = `🌾 Llenar comedero (${this.feeder}/10)`;
   }
 
   serialize(): SerializedAnimals {
@@ -372,6 +464,7 @@ export class Animals {
       origin: { ...this.origin },
       animals: this.animals.map((a) => ({ kind: a.kind, x: a.x, z: a.z, fed: a.fed })),
       drops: this.drops.map((d) => ({ item: d.item, x: d.x, z: d.z })),
+      feeder: this.feeder,
     };
   }
 
@@ -389,11 +482,12 @@ export class Animals {
     ) {
       this.origin = { x: raw.origin.x, y: raw.origin.y, z: raw.origin.z };
       this.registerPlace();
+      this.placeFeeder();
     }
 
     if (Array.isArray(raw.animals)) {
       for (const a of raw.animals) {
-        if ((a.kind === 'chicken' || a.kind === 'cow') && Number.isFinite(a.x) && Number.isFinite(a.z)) {
+        if (isKind(a.kind) && Number.isFinite(a.x) && Number.isFinite(a.z)) {
           this.addAnimal(a.kind, this.clampX(a.x), this.clampZ(a.z), Boolean(a.fed));
         }
       }
@@ -401,11 +495,34 @@ export class Animals {
 
     if (Array.isArray(raw.drops)) {
       for (const d of raw.drops) {
-        if ((d.item === 'egg' || d.item === 'milk') && Number.isFinite(d.x) && Number.isFinite(d.z)) {
+        if (isProduct(d.item) && Number.isFinite(d.x) && Number.isFinite(d.z)) {
           this.spawnDrop(d.item, this.clampX(d.x), this.clampZ(d.z));
         }
       }
     }
+    if (typeof raw.feeder === 'number' && Number.isFinite(raw.feeder)) this.feeder = Math.max(0, Math.min(10, Math.floor(raw.feeder)));
+  }
+
+  private placeFeeder(): void {
+    this.feederMesh.position.set(this.origin.x - CORRAL_HALF + 1.5, this.origin.y, this.origin.z + 3.2);
+  }
+
+  // Llena el comedero con el trigo que tengas (hasta 10).
+  private fillFeeder(): void {
+    const inv = this.ctx.inventory;
+    const room = 10 - this.feeder;
+    if (room <= 0) {
+      this.ctx.say('El comedero ya está lleno');
+      return;
+    }
+    const n = inv.creative ? room : Math.min(room, inv.count('crop'));
+    if (n <= 0) {
+      this.ctx.say('Necesitas trigo 🌾 para el comedero');
+      return;
+    }
+    if (!inv.creative) inv.remove('crop', n);
+    this.feeder += n;
+    this.ctx.say(`Comedero con ${this.feeder} de trigo. Los animales comerán solos`);
   }
 
   private clearEntities(): void {
@@ -521,6 +638,16 @@ export class Animals {
       if (this.replica) this.onRemoteBuy?.('cow');
       else this.addAnimal('cow');
       this.ctx.say('¡Nueva vaca en el corral!');
+    }
+    while (inv.count('pig') > 0 && inv.remove('pig', 1)) {
+      if (this.replica) this.onRemoteBuy?.('pig');
+      else this.addAnimal('pig');
+      this.ctx.say('¡Nuevo cerdo en el corral! Buscará trufas');
+    }
+    while (inv.count('sheep') > 0 && inv.remove('sheep', 1)) {
+      if (this.replica) this.onRemoteBuy?.('sheep');
+      else this.addAnimal('sheep');
+      this.ctx.say('¡Nueva oveja en el corral!');
     }
   }
 

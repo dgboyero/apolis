@@ -37,6 +37,10 @@ export enum Block {
   Candy,
   DarkWood,
   RoyalBlue,
+  // Granja y minerales (v0.8): horno, aspersor y maceta.
+  Furnace,
+  Sprinkler,
+  Pot,
 }
 
 export interface BlockInfo {
@@ -83,6 +87,9 @@ export const BLOCKS: Record<Block, BlockInfo> = {
   [Block.Candy]: { name: 'Caramelo', color: 0xf472b6, solid: true, placeable: true },
   [Block.DarkWood]: { name: 'Madera oscura', color: 0x3b2314, solid: true, placeable: true },
   [Block.RoyalBlue]: { name: 'Tela azul', color: 0x1d3557, solid: true, placeable: true },
+  [Block.Furnace]: { name: 'Horno', color: 0x6d6d6d, solid: true, placeable: true },
+  [Block.Sprinkler]: { name: 'Aspersor', color: 0xc8733f, solid: true, placeable: true },
+  [Block.Pot]: { name: 'Maceta', color: 0xb5562f, solid: true, placeable: true },
 };
 
 export const PLACEABLE: Block[] = (Object.keys(BLOCKS) as unknown as Block[])

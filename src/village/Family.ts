@@ -64,7 +64,7 @@ export function familyEvent(kind: FamilyEventKind): void {
   dispatchEvent(new CustomEvent<FamilyEventKind>('apolis-family', { detail: kind }));
 }
 
-type Speaker = 'David' | 'Juncal';
+export type Speaker = 'David' | 'Juncal';
 interface Reaction {
   david: string[];
   juncal: string[];
@@ -295,6 +295,23 @@ export class Family {
     this.importantGap = 8;
     this.chatterCooldown = 40 + Math.random() * 20;
     this.speak(speaker, text);
+  }
+
+  // Dónde está cada uno (para regalos, consejos y amistad).
+  positionOf(speaker: Speaker): THREE.Vector3 {
+    return speaker === 'David' ? this.davidPos : this.juncalPos;
+  }
+
+  // Consejos y riñas de la guía (v0.8). Respeta los turnos: si acaban de hablar, espera (salvo si lo pides tú).
+  // Devuelve true si lo ha dicho.
+  advise(text: string, speaker?: Speaker, force = false): boolean {
+    if (!force && (this.pauseTips || this.chatterCooldown > 0 || this.importantGap > 0)) return false;
+    const who: Speaker = speaker ?? (this.lastSpeaker === 'David' ? 'Juncal' : 'David');
+    this.lastSpeaker = who;
+    this.importantGap = 6;
+    this.chatterCooldown = Math.max(this.chatterCooldown, 30 + Math.random() * 15);
+    this.speak(who, text);
+    return true;
   }
 
   // Globo encima de su cabeza si está cerca y aviso abajo, como un mensaje del móvil.

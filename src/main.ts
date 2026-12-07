@@ -50,6 +50,7 @@ import { Tutorial, tutorialDone } from './ui/Tutorial';
 import { DailyReward } from './ui/DailyReward';
 import { addContextButton } from './ui/ContextActions';
 import { MapView } from './ui/MapView';
+import { Granja, minesPickaxe } from './granja/Granja';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
@@ -182,6 +183,7 @@ interface Game {
   helpers: Helpers | null;
   bosses: Bosses | null;
   structures: StructuresSave | null;
+  granja: Granja;
 }
 let game: Game | null = null;
 let gameSeed = world.seed;
@@ -221,6 +223,7 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     animals: new Animals(ctx, guest ? meta?.animals ?? null : undefined),
     shippingBin: new ShippingBin(ctx),
     chapters: new Chapters(ctx, (choice) => void playChapter(choice)),
+    granja: null as unknown as Granja,
   };
   if (save && !guest) {
     village.deserialize(extras.village);
@@ -241,6 +244,10 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
   } else if (!g.chapters.restore(extras.portals)) {
     g.chapters.build();
   }
+  // Granja y minerales (v0.8): cuevas, picos, horno, estaciones, pesca, encargos, amistad y guía.
+  g.granja = new Granja(ctx, { crops, farming, family: g.family, guest, play: (s) => audio.play(s),
+    closeBackpack: () => { if (g.crafting.isOpen) g.crafting.toggleBackpack(); } }, guest ? null : extras.granja);
+  placeHooks.add((x, y, z, b) => g.granja.onPlaced(x, y, z, b));
   applyArmor(ctx);
   inventory.onChange(() => applyArmor(ctx));
   // Multijugador: el anfitrión mueve monstruos y animales y guarda los cofres. El invitado ve copias.
@@ -488,7 +495,7 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
   try {
     if (choice.kind === 'mines') {
       const { playMines } = await import('./chapters/Mines');
-      const pick = inventory.count('stone_pickaxe') > 0 ? 'stone' : inventory.count('wood_pickaxe') > 0 ? 'wood' : 'none';
+      const pick = minesPickaxe(inventory);
       const res = await playMines({ startFloor: 1, hasPickaxe: pick, playerColor: '#4d947c' });
       for (const [id, n] of Object.entries(res.loot)) inventory.add(ORE_LOOT[id] ?? id, n);
       health.say(res.result === 'fainted' ? '¡Uf! Te sacaron de la mina' : `Has llegado al piso ${res.deepestFloor}`);
@@ -550,7 +557,7 @@ function updateMood(dt: number): void {
   audio.setMood(dungeon ? 'dungeon' : xmas ? 'christmas' : dayNight.isNight ? 'night' : near('village', 30) ? 'village' : 'day');
 }
 
-const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen);
+const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
 input.onSelect = (i) => {
@@ -576,6 +583,7 @@ input.onBreak = () => {
     }
     return;
   }
+  if (!g.granja.breakBlock(...hit.hit, b)) return;
   world.set(...hit.hit, Block.Air);
   audio.play('break');
   tutorial?.notify('break');
@@ -596,6 +604,7 @@ input.onPlace = () => {
   if (tool === 'can') {
     audio.play('water');
     game!.family.onWater();
+    if (game!.granja.water(hx, isCrop(world.get(hx, hy, hz)) ? hy - 1 : hy, hz)) return;
     return farming.water(hx, isCrop(world.get(hx, hy, hz)) ? hy - 1 : hy, hz);
   }
   if (tool === 'seeds') {
@@ -647,6 +656,7 @@ const collect = (): SaveData => {
     extras.shippingBin = g.shippingBin.serialize();
     extras.portals = g.chapters.serialize();
     extras.discovered = mapView.serialize();
+    extras.granja = g.granja.serialize();
   }
   extras.flags = flags.serialize();
   return {
@@ -773,6 +783,7 @@ function frame(): void {
     g.bestiary.update(dt);
     g.animals.update(dt);
     g.shippingBin.update(dt);
+    g.granja.update(dt, still || !!ctx.mount?.active);
     g.chapters.update(dt, !panelOpen() && !isCapturing(ctx));
     modeTickers.forEach((tick) => tick(dt));
     checkFightTarget(dt);

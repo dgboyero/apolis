@@ -1,6 +1,7 @@
 import type { GameContext } from '../game/GameContext';
 import type { Inventory, InventoryItem } from '../ui/Inventory';
 import { BLOCKS, type Block } from '../world/blocks';
+import { EXTRA_ITEMS, splitQuality, STARS } from '../granja/items';
 
 export interface ItemInfo {
   id: string;
@@ -51,7 +52,7 @@ export interface ItemStack {
   amount: number;
 }
 
-const catalog = new Map<string, ItemInfo>(ITEMS.map((item) => [item.id, item]));
+const catalog = new Map<string, ItemInfo>([...ITEMS, ...EXTRA_ITEMS].map((item) => [item.id, item]));
 
 export function isKnownBlock(value: number): value is Block {
   return Number.isInteger(value) && Object.prototype.hasOwnProperty.call(BLOCKS, value);
@@ -59,11 +60,12 @@ export function isKnownBlock(value: number): value is Block {
 
 export function itemName(item: InventoryItem): string {
   if (typeof item === 'number') return BLOCKS[item]?.name ?? `Bloque ${item}`;
-  return catalog.get(item)?.name ?? item.replace(/_/g, ' ');
+  const { base, stars } = splitQuality(item);
+  return (catalog.get(base)?.name ?? base.replace(/_/g, ' ')) + STARS[stars];
 }
 
 export function itemEmoji(id: string): string {
-  return catalog.get(id)?.emoji ?? '🎁';
+  return catalog.get(splitQuality(id).base)?.emoji ?? '🎁';
 }
 
 export function inventoryStacks(inventory: Inventory): ItemStack[] {
@@ -95,10 +97,16 @@ export function takeFromInventory(inventory: Inventory, item: InventoryItem, amo
   return true;
 }
 
+// Las piezas sueltas de la tienda se suman. Las armaduras completas (cobre, hierro, diamante) no se suman:
+// cuenta la mejor de todas.
+const FULL_ARMOR = new Set(['copper_armor', 'iron_armor', 'diamond_armor']);
 export function applyArmor(ctx: GameContext): void {
-  let total = 0;
+  let pieces = 0;
+  let full = 0;
   for (const item of catalog.values()) {
-    if (item.protection && ctx.inventory.count(item.id) > 0) total += item.protection;
+    if (!item.protection || ctx.inventory.count(item.id) <= 0) continue;
+    if (FULL_ARMOR.has(item.id)) full = Math.max(full, item.protection);
+    else pieces += item.protection;
   }
-  ctx.health.armor = Math.min(0.8, Math.round(total * 10) / 10);
+  ctx.health.armor = Math.min(0.85, Math.round(Math.max(Math.min(0.8, pieces), full) * 100) / 100);
 }

@@ -31,6 +31,7 @@ const SHOPS: Record<ShopId, { title: string; products: readonly Product[] }> = {
       { item: 'sword', price: 8 },
       { item: 'seeds', amount: 5, price: 4 },
       { item: 'map', price: 15 },
+      { item: 'fishing_rod', price: 10 },
     ],
   },
   food: {
@@ -43,8 +44,13 @@ const SHOPS: Record<ShopId, { title: string; products: readonly Product[] }> = {
       { item: 'seeds_corn', amount: 3, price: 9 },
       { item: 'seeds_strawberry', amount: 3, price: 12 },
       { item: 'seeds_pumpkin', amount: 3, price: 18 },
+      { item: 'seeds_melon', amount: 3, price: 15 },
+      { item: 'seeds_sunflower', amount: 3, price: 9 },
+      { item: 'seeds_blueberry', amount: 3, price: 12 },
       { item: 'chicken', price: 30 },
       { item: 'cow', price: 80 },
+      { item: 'sheep', price: 70 },
+      { item: 'pig', price: 90 },
     ],
   },
 };

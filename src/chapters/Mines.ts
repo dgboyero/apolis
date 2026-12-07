@@ -1,6 +1,6 @@
 type Pickaxe = 'none' | 'wood' | 'stone' | 'iron';
 type Outcome = 'exit' | 'fainted';
-type Mineral = 'coal' | 'copper' | 'iron' | 'gold' | 'lapis' | 'red_gem' | 'diamond';
+type Mineral = 'coal' | 'copper' | 'iron' | 'gold' | 'lapis' | 'red_gem' | 'diamond' | 'geode';
 type Tile = 'wall' | 'ground' | 'water' | 'rock' | 'stairs' | 'lift';
 type CreatureKind = 'jelly' | 'bat' | 'crab';
 type Point = { x: number; y: number };
@@ -52,13 +52,15 @@ const ORES: ReadonlyArray<{
   last: number;
   weight: number;
 }> = [
-  { id: 'coal', name: 'Carbón', color: '#52617b', first: 1, last: 10, weight: 28 },
-  { id: 'copper', name: 'Cobre', color: '#f19661', first: 1, last: 10, weight: 25 },
-  { id: 'iron', name: 'Hierro', color: '#dce4ef', first: 5, last: 20, weight: 25 },
-  { id: 'gold', name: 'Oro', color: '#ffcf58', first: 15, last: 30, weight: 16 },
-  { id: 'lapis', name: 'Lapislázuli', color: '#748cff', first: 15, last: 30, weight: 15 },
-  { id: 'red_gem', name: 'Gema roja', color: '#ff6b84', first: 20, last: Infinity, weight: 18 },
-  { id: 'diamond', name: 'Diamante', color: '#a4fcfa', first: 25, last: Infinity, weight: 1 },
+  // v0.8: más minerales y antes (los niños casi nunca llegaban a ver un diamante).
+  { id: 'coal', name: 'Carbón', color: '#52617b', first: 1, last: 12, weight: 30 },
+  { id: 'copper', name: 'Cobre', color: '#f19661', first: 1, last: 14, weight: 30 },
+  { id: 'iron', name: 'Hierro', color: '#dce4ef', first: 3, last: 24, weight: 26 },
+  { id: 'gold', name: 'Oro', color: '#ffcf58', first: 6, last: Infinity, weight: 16 },
+  { id: 'lapis', name: 'Lapislázuli', color: '#748cff', first: 5, last: Infinity, weight: 15 },
+  { id: 'red_gem', name: 'Gema roja', color: '#ff6b84', first: 8, last: Infinity, weight: 16 },
+  { id: 'diamond', name: 'Diamante', color: '#a4fcfa', first: 8, last: Infinity, weight: 7 },
+  { id: 'geode', name: 'Geoda', color: '#b197fc', first: 2, last: Infinity, weight: 6 },
 ];
 
 const CREATURE_KINDS = ['jelly', 'bat', 'crab'] as const;
@@ -182,7 +184,7 @@ function shuffle<T>(values: T[]): T[] {
 
 function chooseMineral(depth: number): Mineral | undefined {
   const available = ORES.filter(ore => ore.first <= depth && depth <= ore.last);
-  let roll = Math.random() * available.reduce((total, ore) => total + ore.weight, 48);
+  let roll = Math.random() * available.reduce((total, ore) => total + ore.weight, 30);
   for (const ore of available) {
     roll -= ore.weight;
     if (roll < 0) return ore.id;

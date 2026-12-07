@@ -29,6 +29,10 @@ export enum Tile {
   Lapis,
   Red,
   Diamond,
+  FurnaceSide,
+  FurnaceTop,
+  Sprinkler,
+  Pot,
 }
 
 // Cara: 0 arriba, 1 abajo, 2 lado.
@@ -66,6 +70,12 @@ export function tileFor(b: Block, face: 0 | 1 | 2): Tile {
       return Tile.Red;
     case Block.DiamondOre:
       return Tile.Diamond;
+    case Block.Furnace:
+      return face === 2 ? Tile.FurnaceSide : Tile.FurnaceTop;
+    case Block.Sprinkler:
+      return Tile.Sprinkler;
+    case Block.Pot:
+      return face === 0 ? Tile.Farmland : Tile.Pot;
     default:
       return Tile.Flat;
   }
@@ -224,6 +234,23 @@ export function getBlockAtlas(): THREE.CanvasTexture {
   paintOre(at(Tile.Lapis), r, stone, hex(0x2456d0));
   paintOre(at(Tile.Red), r, stone, hex(0xe0102a));
   paintOre(at(Tile.Diamond), r, stone, hex(0x5ff5f0));
+
+  // Horno: piedra oscura con boca de fuego en los lados.
+  const fs = at(Tile.FurnaceSide), ft = at(Tile.FurnaceTop);
+  const dark = hex(0x5a5a5a);
+  fs.noise(dark, 0.2, r);
+  ft.noise(dark, 0.2, r);
+  for (let y = 7; y < 13; y++) for (let x = 4; x < 12; x++) fs.px(x, y, y > 9 ? hex(0xff8a1f) : hex(0x1c1c1c), y > 9 ? 0.85 + r() * 0.3 : 1);
+  for (let x = 0; x < TILE; x++) { fs.px(x, 0, dark, 0.6); fs.px(x, 15, dark, 0.6); }
+  // Aspersor: cobre con una cruz de agua.
+  const sp = at(Tile.Sprinkler);
+  sp.noise(hex(0xc8733f), 0.25, r);
+  for (let i = 3; i < 13; i++) { sp.px(i, 7, hex(0x7fd0ff)); sp.px(7, i, hex(0x7fd0ff)); }
+  sp.px(7, 7, [255, 255, 255]);
+  // Maceta: barro cocido con una franja.
+  const pot = at(Tile.Pot);
+  pot.noise(hex(0xb5562f), 0.18, r);
+  for (let x = 0; x < TILE; x++) { pot.px(x, 2, hex(0x8a3d1f)); pot.px(x, 3, hex(0x8a3d1f)); }
 
   ctx.putImageData(img, 0, 0);
   atlas = pixelTexture(canvas);

@@ -5,11 +5,13 @@ import { Chests, type ChestPosition } from './Chests';
 import { EconomyPanel, economyButton, itemBadge, paragraph } from './EconomyPanel';
 import { inventoryStacks, itemName, takeFromInventory, type ItemStack } from './Items';
 import { familyEvent } from '../village/Family';
+import { EXTRA_RECIPES } from '../granja/recipes';
 
 interface Recipe {
   output: ItemStack;
   ingredients: readonly ItemStack[];
   table?: boolean;
+  furnace?: boolean;
 }
 
 const RECIPES: readonly Recipe[] = [
@@ -38,12 +40,17 @@ const RECIPES: readonly Recipe[] = [
     ingredients: [{ item: Block.Planks, amount: 2 }, { item: 'stick', amount: 1 }],
   },
   { output: { item: 'bread', amount: 1 }, table: true, ingredients: [{ item: 'crop', amount: 3 }] },
+  ...EXTRA_RECIPES,
 ];
 
 const FOODS = [
   { item: 'bread', hearts: 3 },
   { item: 'apple', hearts: 1 },
+  { item: 'grilled_fish', hearts: 2 },
 ] as const;
+
+// Otros módulos pueden añadir cosas al final de «Mis cosas» (por ejemplo el walkie de la familia).
+export const backpackExtras: Array<() => HTMLElement | null> = [];
 
 const REACH = 4;
 const CHEST_RAY_REACH = REACH - 1e-9;
@@ -93,6 +100,7 @@ export class Crafting {
   private view: 'things' | 'recipes' | 'chest' = 'things';
   private openedChest: ChestPosition | null = null;
   private tableNearby = false;
+  private furnaceNearby = false;
   private timeUntilTableCheck = 0;
   private refreshPending = false;
   // Aviso de lo último fabricado para que se note que ha funcionado.
@@ -144,7 +152,8 @@ export class Crafting {
     if (this.timeUntilTableCheck > 0) return;
     this.timeUntilTableCheck = 0.15;
     const nearby = this.hasWorkbench();
-    if (nearby !== this.tableNearby) this.render();
+    const furnace = this.hasWorkbench(Block.Furnace);
+    if (nearby !== this.tableNearby || furnace !== this.furnaceNearby) this.render();
   }
 
   private showBackpack(): void {
@@ -170,8 +179,9 @@ export class Crafting {
     return hit && this.chests.exists(hit.hit) ? hit.hit : null;
   }
 
-  private hasWorkbench(): boolean {
-    if (this.ctx.inventory.count(Block.Workbench) > 0) return true;
+  private hasWorkbench(station: Block = Block.Workbench): boolean {
+    // Llevarla en la mochila también vale (la mesa y el horno).
+    if (this.ctx.inventory.count(station) > 0) return true;
     const { world, player } = this.ctx;
     const pos = player.pos;
     const minX = Math.ceil(pos.x - REACH - 0.5);
@@ -185,7 +195,7 @@ export class Crafting {
       for (let y = minY; y <= maxY; y++) {
         for (let z = minZ; z <= maxZ; z++) {
           const distanceSquared = (x + 0.5 - pos.x) ** 2 + (y + 0.5 - pos.y) ** 2 + (z + 0.5 - pos.z) ** 2;
-          if (distanceSquared < REACH ** 2 && world.get(x, y, z) === Block.Workbench) return true;
+          if (distanceSquared < REACH ** 2 && world.get(x, y, z) === station) return true;
         }
       }
     }
@@ -262,11 +272,16 @@ export class Crafting {
       eat.dataset.focusKey = `eat-${item}`;
       section.append(eat);
     }
+    for (const extra of backpackExtras) {
+      const el = extra();
+      if (el) section.append(el);
+    }
     return section;
   }
 
   private renderRecipes(): HTMLElement {
     this.tableNearby = this.hasWorkbench();
+    this.furnaceNearby = this.hasWorkbench(Block.Furnace);
     const section = document.createElement('section');
     if (this.made) {
       const done = paragraph(this.made);
@@ -275,37 +290,42 @@ export class Crafting {
     }
     section.append(paragraph(this.tableNearby ? 'Tienes una mesa de trabajo 🛠️: puedes fabricar de todo.'
       : 'Fabrica una mesa de trabajo 🛠️ (4 tablones) y podrás hacer picos, hachas y más.'));
+    section.append(paragraph(this.furnaceNearby ? '🔥 Tienes un horno: puedes fundir mineral.' : 'Con un horno 🔥 (8 de piedra) fundes mineral en lingotes.'));
 
-    for (const recipe of RECIPES) {
+    // Lo que ya se puede fabricar sale primero, para no tener que buscarlo.
+    const ready = (r: Recipe) => (this.canMake(r, this.tableNearby, this.furnaceNearby) ? 1 : 0);
+    const sorted = RECIPES.map((r, i) => ({ r, i })).sort((a, b) => ready(b.r) - ready(a.r) || a.i - b.i);
+    for (const { r: recipe, i: index } of sorted) {
       const row = document.createElement('div');
       row.className = 'apolis-economy-row';
       const details = document.createElement('div');
       const needs = recipe.ingredients.map(({ item, amount }) => `${itemName(item)} ×${amount}`).join(' + ');
       details.append(itemBadge(recipe.output.item, recipe.output.amount), paragraph(`Necesitas ${needs}`));
       if (recipe.table && !this.tableNearby) details.append(paragraph('Necesitas una mesa 🛠️ cerca o en la mochila'));
+      if (recipe.furnace && !this.furnaceNearby) details.append(paragraph('Necesitas un horno 🔥 cerca o en la mochila'));
       // El botón dice qué falta: así se entiende por qué no se puede.
       const lacking = recipe.ingredients.find(({ item, amount }) => this.ctx.inventory.count(item) < amount);
-      const ready = this.canMake(recipe, this.tableNearby);
-      const label = ready ? 'Fabricar'
+      const canNow = this.canMake(recipe, this.tableNearby, this.furnaceNearby);
+      const label = canNow ? (recipe.furnace ? 'Fundir' : 'Fabricar')
         : lacking ? `Falta ${itemName(lacking.item).toLowerCase()}`
-        : 'Falta mesa 🛠️';
+        : recipe.furnace && !this.furnaceNearby ? 'Falta horno 🔥' : 'Falta mesa 🛠️';
       const button = economyButton(label, () => this.make(recipe));
       button.setAttribute('aria-label', `Fabricar ${itemName(recipe.output.item)}`);
-      button.dataset.focusKey = `recipe-${recipe.output.item}`;
-      button.disabled = !ready;
+      button.dataset.focusKey = `recipe-${index}`;
+      button.disabled = !canNow;
       row.append(details, button);
       section.append(row);
     }
     return section;
   }
 
-  private canMake(recipe: Recipe, tableNearby: boolean): boolean {
-    return (!recipe.table || tableNearby) &&
+  private canMake(recipe: Recipe, tableNearby: boolean, furnaceNearby: boolean): boolean {
+    return (!recipe.table || tableNearby) && (!recipe.furnace || furnaceNearby) &&
       recipe.ingredients.every(({ item, amount }) => this.ctx.inventory.count(item) >= amount);
   }
 
   private make(recipe: Recipe): void {
-    if (!this.canMake(recipe, !recipe.table || this.hasWorkbench())) {
+    if (!this.canMake(recipe, !recipe.table || this.hasWorkbench(), !recipe.furnace || this.hasWorkbench(Block.Furnace))) {
       this.render();
       return;
     }
@@ -313,7 +333,7 @@ export class Crafting {
       takeFromInventory(this.ctx.inventory, item, amount);
     }
     const item = recipe.output.item;
-    this.made = `✅ ¡Hecho! Ya tienes ${itemName(item)} ×${this.ctx.inventory.count(item) + recipe.output.amount}`;
+    this.made = `${recipe.furnace ? '🔥 ¡Fundido!' : '✅ ¡Hecho!'} Ya tienes ${itemName(item)} ×${this.ctx.inventory.count(item) + recipe.output.amount}`;
     this.ctx.inventory.add(item, recipe.output.amount);
     familyEvent('craft');
   }

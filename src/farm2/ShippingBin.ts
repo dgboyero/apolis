@@ -7,6 +7,7 @@ import { Block } from '../world/blocks';
 import { SIZE_X, SIZE_Z } from '../world/World';
 import { CROPS, CROP_TYPES } from './Crops';
 import { familyEvent } from '../village/Family';
+import { extraSellables } from '../granja/sell';
 
 interface SellEntry {
   item: InventoryItem;
@@ -35,7 +36,8 @@ const SELLABLES: readonly SellEntry[] = [
   { item: Block.LapisOre, name: 'Lapislázuli', emoji: '🔵', price: 10 },
   { item: Block.RedOre, name: 'Piedra roja', emoji: '🔴', price: 12 },
   { item: Block.GoldOre, name: 'Oro', emoji: '🟡', price: 15 },
-  { item: Block.DiamondOre, name: 'Diamante', emoji: '💎', price: 25 },
+  { item: Block.DiamondOre, name: 'Diamante', emoji: '💎', price: 40 },
+  ...extraSellables(CROP_TYPES.map((t) => CROPS[t])),
 ];
 
 const CUBE = new THREE.BoxGeometry(1, 1, 1);

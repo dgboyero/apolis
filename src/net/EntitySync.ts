@@ -2,7 +2,7 @@ import type * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
 import type { Monsters } from '../mobs/Monsters';
 import type { Bestiary } from '../mobs/Bestiary';
-import type { Animals } from '../farm2/Animals';
+import { pickText, type Animals } from '../farm2/Animals';
 import type { Chests } from '../economy/Chests';
 import { setOtherPlayers, type Prize, type SyncEntity } from '../mobs/MobSupport';
 import type { GameMessage, Net } from './Net';
@@ -189,13 +189,13 @@ export class EntitySync {
         const item = parts.animals.pickById(message.id);
         // Lo recoge quien llegó primero: va a su mochila, en su móvil.
         if (item && from) {
-          const text = item === 'egg' ? '¡Has recogido un huevo!' : '¡Has recogido leche!';
+          const text = pickText(item);
           this.net.sendGame({ t: 'prize', items: [[item, 1]], text }, from);
         }
         return;
       }
       case 'buy':
-        if (message.k === 'chicken' || message.k === 'cow') parts.animals.addAnimal(message.k);
+        if (message.k === 'chicken' || message.k === 'cow' || message.k === 'pig' || message.k === 'sheep') parts.animals.addAnimal(message.k);
         return;
       case 'chest': {
         const { k, i, d } = message;
