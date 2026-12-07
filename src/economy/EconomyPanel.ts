@@ -128,9 +128,10 @@ export function economyButton(label: string, action?: () => void): HTMLButtonEle
 
 // Toque fiable en móvil: actúa al levantar el dedo sobre el botón (si no se ha deslizado la lista)
 // y también con click (ratón, teclado). Si el navegador no genera click tras el toque, el botón funciona igual.
-// Compartido por todos los botones: si el toque rehace la lista, el click que llega después cae en un botón nuevo
-// y no debe repetir la compra.
-let lastTouchAction = 0;
+// Compartido por todos los botones: tras actuar con el dedo se ignora el click que genera ese mismo toque, aunque
+// llegue tarde (móvil cargado) o caiga en un botón nuevo porque la lista se ha rehecho. Así no se compra dos veces.
+let touchActed = false;
+let touchActedAt = 0;
 export function bindTap(button: HTMLElement, action: () => void): void {
   let down: { id: number; x: number; y: number } | null = null;
   button.addEventListener('pointerdown', (event) => {
@@ -144,11 +145,17 @@ export function bindTap(button: HTMLElement, action: () => void): void {
     if (!start || start.id !== event.pointerId) return;
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12) return;
     if ((button as HTMLButtonElement).disabled) return;
-    lastTouchAction = performance.now();
+    touchActed = true;
+    touchActedAt = performance.now();
     action();
   });
   button.addEventListener('click', () => {
-    if (performance.now() - lastTouchAction < 700) return;
+    // El click de un toque ya atendido (hasta 3 s después) no repite la acción.
+    if (touchActed && performance.now() - touchActedAt < 3000) {
+      touchActed = false;
+      return;
+    }
+    touchActed = false;
     action();
   });
 }

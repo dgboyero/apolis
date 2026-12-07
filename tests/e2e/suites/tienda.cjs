@@ -119,7 +119,16 @@ module.exports = async function tiendaMochila(s, url) {
     await s.addInv('egg', 4);
     await s.addInv('milk', 2);
     for (const ore of [16, 17, 18, 19, 20, 21, 22]) await s.addInv(ore, 1);
-    await s.tp(bin.x + 1.5, bin.y + 0.2, bin.z + 0.5);
+    // Junto a la caja, encima del suelo real (con la granja de v0.8 hay cercas y comederos alrededor).
+    await s.ev((b) => {
+      const A = window.__apolis;
+      for (const [dx, dz] of [[1.5, 0.5], [-0.5, 0.5], [0.5, 1.5], [0.5, -0.5]]) {
+        const x = Math.floor(b.x + dx), z = Math.floor(b.z + dz);
+        const y = A.world.surfaceHeight(x, z);
+        if (Math.abs(y - b.y) <= 2) { A.player.pos.set(x + 0.5, y + 0.01, z + 0.5); A.player.vel.set(0, 0, 0); return; }
+      }
+      A.player.pos.set(b.x + 1.5, b.y + 0.2, b.z + 0.5);
+    }, bin);
     await sleep(800);
     if (await s.tap('button:text-is("📦 Vender")', 'botón Vender de la caja')) {
       await sleep(400);
