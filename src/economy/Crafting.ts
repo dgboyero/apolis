@@ -171,6 +171,7 @@ export class Crafting {
   }
 
   private hasWorkbench(): boolean {
+    if (this.ctx.inventory.count(Block.Workbench) > 0) return true;
     const { world, player } = this.ctx;
     const pos = player.pos;
     const minX = Math.ceil(pos.x - REACH - 0.5);
@@ -272,7 +273,8 @@ export class Crafting {
       done.style.cssText = 'position:sticky;top:0;z-index:1;padding:8px 12px;border-radius:12px;background:#d8f5d0;font-weight:700';
       section.append(done);
     }
-    section.append(paragraph(this.tableNearby ? 'Tienes una mesa cerca.' : 'Ponte junto a una mesa de trabajo 🛠️ y podrás fabricar más.'));
+    section.append(paragraph(this.tableNearby ? 'Tienes una mesa de trabajo 🛠️: puedes fabricar de todo.'
+      : 'Fabrica una mesa de trabajo 🛠️ (4 tablones) y podrás hacer picos, hachas y más.'));
 
     for (const recipe of RECIPES) {
       const row = document.createElement('div');
@@ -280,11 +282,17 @@ export class Crafting {
       const details = document.createElement('div');
       const needs = recipe.ingredients.map(({ item, amount }) => `${itemName(item)} ×${amount}`).join(' + ');
       details.append(itemBadge(recipe.output.item, recipe.output.amount), paragraph(`Necesitas ${needs}`));
-      if (recipe.table && !this.tableNearby) details.append(paragraph('Necesitas estar junto a una mesa 🛠️'));
-      const button = economyButton('Fabricar', () => this.make(recipe));
+      if (recipe.table && !this.tableNearby) details.append(paragraph('Necesitas una mesa 🛠️ cerca o en la mochila'));
+      // El botón dice qué falta: así se entiende por qué no se puede.
+      const lacking = recipe.ingredients.find(({ item, amount }) => this.ctx.inventory.count(item) < amount);
+      const ready = this.canMake(recipe, this.tableNearby);
+      const label = ready ? 'Fabricar'
+        : lacking ? `Falta ${itemName(lacking.item).toLowerCase()}`
+        : 'Falta mesa 🛠️';
+      const button = economyButton(label, () => this.make(recipe));
       button.setAttribute('aria-label', `Fabricar ${itemName(recipe.output.item)}`);
       button.dataset.focusKey = `recipe-${recipe.output.item}`;
-      button.disabled = !this.canMake(recipe, this.tableNearby);
+      button.disabled = !ready;
       row.append(details, button);
       section.append(row);
     }

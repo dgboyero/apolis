@@ -802,7 +802,8 @@ function frame(): void {
   if (hit) highlight.position.set(hit.hit[0] + 0.5, hit.hit[1] + 0.5, hit.hit[2] + 0.5);
   g?.crafting.update(dt, hit);
 
-  renderer.render(scene, camera);
+  // Tienda y mochila tapan toda la pantalla: sin dibujar el mundo detrás el móvil va suelto al deslizar y tocar.
+  if (!(g && (g.crafting.isOpen || g.shop.isOpen))) renderer.render(scene, camera);
 }
 renderer.setAnimationLoop(frame);
 

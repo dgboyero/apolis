@@ -68,6 +68,7 @@ html:has(.apolis-economy[open]), body:has(.apolis-economy[open]) { touch-action:
   overflow: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 .apolis-economy-body p { margin: 8px 0; }
 .apolis-economy-tabs, .apolis-economy-columns {
@@ -121,8 +122,35 @@ export function economyButton(label: string, action?: () => void): HTMLButtonEle
   button.className = 'apolis-economy-button';
   button.textContent = label;
   button.addEventListener('pointerdown', (event) => event.stopPropagation());
-  if (action) button.addEventListener('click', action);
+  if (action) bindTap(button, action);
   return button;
+}
+
+// Toque fiable en móvil: actúa al levantar el dedo sobre el botón (si no se ha deslizado la lista)
+// y también con click (ratón, teclado). Si el navegador no genera click tras el toque, el botón funciona igual.
+// Compartido por todos los botones: si el toque rehace la lista, el click que llega después cae en un botón nuevo
+// y no debe repetir la compra.
+let lastTouchAction = 0;
+export function bindTap(button: HTMLElement, action: () => void): void {
+  let down: { id: number; x: number; y: number } | null = null;
+  button.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse') return;
+    down = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+  button.addEventListener('pointercancel', () => (down = null));
+  button.addEventListener('pointerup', (event) => {
+    const start = down;
+    down = null;
+    if (!start || start.id !== event.pointerId) return;
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12) return;
+    if ((button as HTMLButtonElement).disabled) return;
+    lastTouchAction = performance.now();
+    action();
+  });
+  button.addEventListener('click', () => {
+    if (performance.now() - lastTouchAction < 700) return;
+    action();
+  });
 }
 
 export function itemBadge(item: InventoryItem, amount = 1): HTMLSpanElement {
@@ -154,6 +182,7 @@ export class EconomyPanel {
   private readonly title = document.createElement('h2');
   private readonly closeButton = economyButton('✖', () => this.close());
   private lockedElement: Element | null = null;
+  private lastSignature = '';
   readonly body = document.createElement('div');
 
   constructor(hud: HTMLElement, id: string) {
@@ -195,7 +224,9 @@ export class EconomyPanel {
     this.lockedElement = document.pointerLockElement;
     if (this.lockedElement) document.exitPointerLock();
     this.dialog.showModal();
-    this.closeButton.focus();
+    this.closeButton.focus({ preventScroll: true });
+    // Cerrada no se puede mover la lista: se sube arriba ya abierta.
+    this.body.scrollTop = 0;
   }
 
   close(restorePointer = true): void {
@@ -209,6 +240,9 @@ export class EconomyPanel {
   }
 
   replaceContent(...nodes: HTMLElement[]): void {
+    const signature = nodes.map((node) => node.outerHTML).join('');
+    if (signature === this.lastSignature && this.body.childElementCount === nodes.length) return;
+    this.lastSignature = signature;
     const focused = document.activeElement;
     const key = focused instanceof HTMLElement && this.body.contains(focused)
       ? focused.dataset.focusKey

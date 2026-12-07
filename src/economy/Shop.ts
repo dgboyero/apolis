@@ -82,10 +82,12 @@ export class Shop {
     const inventory = this.ctx.inventory;
     const coins = inventory.count('coins');
     const rows = SHOPS[this.shopId].products.map((product) => {
-      const buy = economyButton('Comprar', () => this.buy(product));
+      // Si no llegan las monedas, el botón dice cuántas faltan (gris y quieto no se entiende).
+      const missing = product.price - coins;
+      const buy = economyButton(missing > 0 ? `Faltan ${missing} 🪙` : 'Comprar', () => this.buy(product));
       buy.setAttribute('aria-label', `Comprar ${itemName(product.item)} por ${product.price} monedas`);
       buy.dataset.focusKey = `buy-${product.item}`;
-      buy.disabled = coins < product.price;
+      buy.disabled = missing > 0;
       return this.row(product.item, product.amount ?? 1, `${product.price} 🪙`, buy);
     });
 

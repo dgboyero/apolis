@@ -72,7 +72,8 @@ export class Input {
           this.lookLast = { x: t.clientX, y: t.clientY };
         }
       }
-    }, { passive: false });
+      // Pasivo: nunca bloquea el desplazamiento de las listas (tienda, mochila) mientras se juega.
+    }, { passive: true });
     const end = (e: TouchEvent) => {
       for (const t of Array.from(e.changedTouches)) {
         if (t.identifier === this.stickId) {

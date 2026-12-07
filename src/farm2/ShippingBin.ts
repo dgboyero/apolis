@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bindTap } from '../economy/EconomyPanel';
 import type { GameContext } from '../game/GameContext';
 import { addContextButton } from '../ui/ContextActions';
 import type { InventoryItem } from '../ui/Inventory';
@@ -349,11 +350,9 @@ export class ShippingBin {
       fontWeight: '700',
       cursor: 'pointer',
     });
-    btn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      onTap();
-    });
+    // Al levantar el dedo y sin deslizar: así se puede mover la lista empezando encima de un botón.
+    btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    bindTap(btn, onTap);
     return btn;
   }
 }
