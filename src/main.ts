@@ -846,6 +846,8 @@ addEventListener('resize', () => {
 
 const clock = new THREE.Clock();
 let nextRetention = 0;
+const lastPos = new THREE.Vector3();
+const flyVel = new THREE.Vector3();
 function frame(): void {
   if (inChapter) {
     atmosphere.restore();
@@ -922,7 +924,15 @@ function frame(): void {
     nextRetention = now + 500;
     world.keepAround(points, worldMesh.viewRadius);
   }
-  world.prefetch([player.pos], worldMesh.viewRadius, input.isTouch ? 2 : 4);
+  // Volando (dragón) se generan antes las zonas que vienen por delante, para que no haya tirones.
+  const step = Math.max(dt, 1e-3);
+  flyVel.set((player.pos.x - lastPos.x) / step, 0, (player.pos.z - lastPos.z) / step);
+  lastPos.copy(player.pos);
+  const speed = flyVel.length();
+  const ahead = speed > 6 && speed < 80
+    ? [player.pos, { x: player.pos.x + flyVel.x * 1.6, z: player.pos.z + flyVel.z * 1.6 }]
+    : [player.pos];
+  world.prefetch(ahead, worldMesh.viewRadius, input.isTouch ? (ahead.length > 1 ? 3 : 2) : 4);
   worldMesh.update(player.pos, input.isTouch ? 4 : 6);
   if (clouds.mesh.visible) clouds.update(dt, player.pos);
   autoQuality.update(dt);

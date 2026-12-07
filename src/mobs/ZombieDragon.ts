@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
-import { HEIGHT, SIZE_X, SIZE_Z } from '../world/World';
+import { HEIGHT } from '../world/World';
+import { dimAt, dimBounds } from '../world/gen/ChunkGen';
+
+// Límites de la zona donde está x (mundo principal de 1024 o la dimensión): el dragón vuela por todo el mundo.
+const area = (x: number) => dimBounds(dimAt(x));
+const inX = (x: number, m: number, at = x) => { const b = area(at); return THREE.MathUtils.clamp(x, b.x0 + m, b.x1 - m); };
+const inZ = (z: number, m: number, at: number) => { const b = area(at); return THREE.MathUtils.clamp(z, b.z0 + m, b.z1 - m); };
 import { addCube, capturePlayer, isCapturing, movePlayerTo, visibleHitDistance } from './MobSupport';
 
 const BODY_CLEARANCE = 1.4;
@@ -119,9 +125,9 @@ export class ZombieDragon {
         this.state = 'boss';
         const player = this.ctx.player.pos;
         this.model.position.set(
-          THREE.MathUtils.clamp(player.x + (player.x < SIZE_X / 2 ? 13 : -13), 2, SIZE_X - 2),
+          inX(player.x + (player.x < (area(player.x).x0 + area(player.x).x1) / 2 ? 13 : -13), 2, player.x),
           30,
-          THREE.MathUtils.clamp(player.z, 2, SIZE_Z - 2),
+          inZ(player.z, 2, player.x),
         );
       }
     }
@@ -338,9 +344,9 @@ export class ZombieDragon {
     } else {
       const angle = this.bossTime * 0.52;
       this.target.set(
-        THREE.MathUtils.clamp(player.x, 13, SIZE_X - 13) + Math.cos(angle) * 11,
+        inX(player.x, 13) + Math.cos(angle) * 11,
         Math.max(27, player.y + 12),
-        THREE.MathUtils.clamp(player.z, 13, SIZE_Z - 13) + Math.sin(angle) * 11,
+        inZ(player.z, 13, player.x) + Math.sin(angle) * 11,
       );
     }
 
@@ -370,14 +376,14 @@ export class ZombieDragon {
 
   private groundY(x: number, z: number): number {
     return this.ctx.world.surfaceHeight(
-      THREE.MathUtils.clamp(Math.floor(x), 0, SIZE_X - 1),
-      THREE.MathUtils.clamp(Math.floor(z), 0, SIZE_Z - 1),
+      Math.floor(inX(x, 0.5)),
+      Math.floor(inZ(z, 0.5, x)),
     );
   }
 
   private keepOverMap(position: THREE.Vector3): void {
-    position.x = THREE.MathUtils.clamp(position.x, 2, SIZE_X - 2);
-    position.z = THREE.MathUtils.clamp(position.z, 2, SIZE_Z - 2);
+    position.z = inZ(position.z, 2, position.x);
+    position.x = inX(position.x, 2);
     position.y = THREE.MathUtils.clamp(
       position.y,
       this.groundY(position.x, position.z) + BODY_CLEARANCE,
@@ -396,8 +402,8 @@ export class ZombieDragon {
     const dz = -Math.sin(this.model.rotation.y) * 3;
     const ground = this.groundY(position.x, position.z);
     const sidePosition = (side: number): THREE.Vector3 => {
-      const x = THREE.MathUtils.clamp(Math.floor(position.x + dx * side), 0, SIZE_X - 1) + 0.5;
-      const z = THREE.MathUtils.clamp(Math.floor(position.z + dz * side), 0, SIZE_Z - 1) + 0.5;
+      const x = Math.floor(inX(position.x + dx * side, 1, position.x)) + 0.5;
+      const z = Math.floor(inZ(position.z + dz * side, 1, position.x)) + 0.5;
       return new THREE.Vector3(x, this.groundY(x, z), z);
     };
     const right = sidePosition(1);
