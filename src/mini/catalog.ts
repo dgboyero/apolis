@@ -1,0 +1,18 @@
+import type { MiniApi } from './Minis';
+
+// Lista de minijuegos v2 para el libro de capítulos. Cada uno se carga solo al jugarlo.
+// arg sirve para entrar directamente en una parte (por ejemplo una prueba de la Olimpiada).
+export interface MiniModule {
+  play(api: MiniApi, arg?: string): Promise<void>;
+}
+
+export interface MiniEntry {
+  id: string;
+  title: string;
+  emoji: string;
+  load: () => Promise<MiniModule>;
+  // Solo con amigos conectados (escondite). Si no, sale gris con el motivo.
+  needsFriends?: boolean;
+}
+
+export const MINIS: MiniEntry[] = [];

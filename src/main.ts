@@ -45,7 +45,10 @@ import { Crops } from './farm2/Crops';
 import { Animals } from './farm2/Animals';
 import { ShippingBin } from './farm2/ShippingBin';
 import { GameAudio, type SurfaceType } from './audio/Audio';
-import { Chapters, loadProgress, saveProgress, type ChapterChoice } from './chapters/Chapters';
+import { Chapters, loadProgress, saveProgress, setChapterExtras, type ChapterChoice } from './chapters/Chapters';
+import { Minis } from './mini/Minis';
+import { mountMinis } from './mini/mount';
+import { loadProfile as loadLearnProfile } from './learn/Profile';
 import {
   buildStructures, serializeStructures, spawnPoints, treasures as treasureList,
   type StructuresSave,
@@ -236,6 +239,7 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     expeditionPortal.place();
     // Diversión: estrellas escondidas con sus pruebas (también son base del mundo) y muebles.
     fun.attachWorld(gameSeed, guest, guest ? (meta as { fun?: unknown } | null)?.fun : extras.fun);
+    minis.attachWorld(gameSeed, guest);
   } finally {
     world.endBaseline();
   }
@@ -333,6 +337,14 @@ entitySync.onFun = (message, from) => fun.receive(message, from);
 // Fiestas de la aldea por estación (src/festivals/): calendario, aviso, decoración, música y minijuegos.
 const festivals = new Festivals({ fun, family: () => game?.family ?? null, play: (s) => audio.play(s), inMainWorld: () => dimAt(player.pos.x) === Dim.Main, canPlay: (): boolean => !blocked() });
 chapterExtras.push({ id: 'fest', label: () => festivals.bookLabel(), run: () => festivals.open() });
+// Minijuegos v2 (src/mini/): Olimpiada del cole, aventuras encadenadas y minijuegos nuevos en el libro.
+const minis = new Minis({
+  ctx, renderer, net, remotePlayers, fun, sound: (s) => audio.play(s), playerName: () => myName(),
+  mathLevel: () => loadLearnProfile().level, family: (k) => family(k as FamilyEventKind),
+  play: (id) => { const [mini, arg] = id.split(':'); void playChapter({ kind: 'mini', level: 1, id: arg ? `${mini}:${arg}` : mini }); },
+});
+mountMinis(minis);
+setChapterExtras(() => minis.entries().map((m) => [`${m.emoji} ${m.title}`, { kind: 'mini', level: 1, id: m.id }, !m.needsFriends || minis.api.net.active]));
 // El anfitrión monta su partida antes de mandar el mundo: así el amigo recibe aldea y estructuras
 // aunque se una antes de que el anfitrión pulse Entrar.
 net.beforeSend = () => {
@@ -552,6 +564,7 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
   if (inChapter || fighting || !game) return;
   if (choice.kind === 'treasure') return startTreasureHunt(false);
   if (choice.kind === 'build') return startBuildChallenges(true);
+  if (choice.kind === 'mini' && !minis.entries().some((m) => m.id === choice.id?.split(':')[0])) return;
   inChapter = true;
   audio.setWalking(0, true, 'grass');
   // Cada capítulo con su música (al volver, updateMood pone la del mundo).
@@ -562,7 +575,10 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
   ctx.hud.style.visibility = 'hidden';
   if (touchEl) touchEl.style.visibility = 'hidden';
   try {
-    if (choice.kind === 'mines') {
+    if (choice.kind === 'mini') {
+      const [mini, arg] = (choice.id ?? '').split(':');
+      await minis.play(mini, arg);
+    } else if (choice.kind === 'mines') {
       const { playMines } = await import('./chapters/Mines');
       const pick = minesPickaxe(inventory);
       const res = await playMines({ startFloor: 1, hasPickaxe: pick, playerColor: '#4d947c' });
@@ -861,6 +877,7 @@ const online = mountOnline(startEl, lobby, SAVE_SLOT, {
 });
 void online.ready.then((svc) => {
   if (svc) net.peerFactory = (id) => svc.makePeer(id, net.defaultPeerFactory);
+  minis.attachOnline(svc);
   barrio.attach(svc);
 });
 // Mundo de la familia (v0.8.5, src/familia/): con la cuenta se entra solo en el mundo compartido. Y Ajustes.
@@ -944,6 +961,7 @@ function frame(): void {
     g.chapters.update(dt, !panelOpen() && !isCapturing(ctx));
     modeTickers.forEach((tick) => tick(dt));
     fun.update(dt);
+    minis.update(dt, !panelOpen() && !isCapturing(ctx) && !g.chapters.isMenuOpen);
     checkFightTarget(dt);
     updateMood(dt);
     g.family.pauseTips = !!tutorial?.active;
@@ -1001,7 +1019,7 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, barrio, expeditionPortal, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun, festivals,
+  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, barrio, expeditionPortal, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun, festivals, minis,
     map: () => mapView,
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }

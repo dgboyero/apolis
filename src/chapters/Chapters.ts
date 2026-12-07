@@ -6,11 +6,18 @@ import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
 
 // Capítulos de otros géneros: se entra por un portal del mundo o desde el menú de capítulos.
-export type ChapterKind = 'mines' | 'platform' | 'rpg' | 'treasure' | 'race' | 'build' | 'expedition';
+export type ChapterKind = 'mines' | 'platform' | 'rpg' | 'treasure' | 'race' | 'build' | 'expedition' | 'mini';
 
 export interface ChapterChoice {
   kind: ChapterKind;
   level: number;
+  id?: string; // minijuego v2 (src/mini/catalog.ts), con 'id:parte' para entrar en una parte
+}
+
+// Filas extra del libro (minijuegos v2). Las pone main con setChapterExtras.
+let extraRows: () => Array<[string, ChapterChoice, boolean]> = () => [];
+export function setChapterExtras(fn: () => Array<[string, ChapterChoice, boolean]>): void {
+  extraRows = fn;
 }
 
 interface PortalDef {
@@ -245,6 +252,7 @@ export class Chapters {
       ['🌲 Expedición', { kind: 'expedition', level: 1 }, true],
       ['🗺️ Búsqueda del tesoro', { kind: 'treasure', level: 1 }, true],
       [`🏗️ Retos de construcción${buildMedals()}`, { kind: 'build', level: 1 }, true],
+      ...extraRows(),
     ];
     this.menu.innerHTML = '<h2>Capítulos</h2>';
     for (const [label, choice, open] of rows) {

@@ -194,6 +194,14 @@ export class Online {
     return typeof key === 'string' && key.length >= 40 ? key : null;
   }
 
+  // Texto de la configuración familiar (por ejemplo schoolName). Solo con cuenta permitida, nunca en el repositorio.
+  async familyText(field: string): Promise<string | null> {
+    if (this.state.phase !== 'in') return null;
+    const snap = await getDoc(doc(this.fs, 'families', 'familia', 'config', 'main'));
+    const value = snap.get(field) as unknown;
+    return typeof value === 'string' && value.trim() ? value.trim().slice(0, 40) : null;
+  }
+
   async signIn(): Promise<void> {
     const fake = params.get('fakeuser');
     if (params.has('emu') && fake) {
