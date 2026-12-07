@@ -21,6 +21,10 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid && request.resource.data.keys().hasOnly(['uid', 'nick', 't']);
       allow delete: if allowed() && resource.data.uid == request.auth.uid;
     }
+    // Mundo de la familia (v0.8.5): mundo compartido, copias y lo que haga falta, para cualquiera de la familia.
+    match /families/familia/{document=**} {
+      allow read, write: if allowed();
+    }
     // La lista de permitidos solo se toca desde la consola.
     match /allowed/{email} {
       allow read, write: if false;

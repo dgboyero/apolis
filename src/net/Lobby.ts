@@ -124,6 +124,11 @@ export class Lobby {
     });
   }
 
+  // Entra en la partida sin pulsar nada (mundo de la familia).
+  enter(): void {
+    this.play();
+  }
+
   // Texto en la línea de avisos del inicio.
   say(text: string): void {
     this.message.textContent = text;

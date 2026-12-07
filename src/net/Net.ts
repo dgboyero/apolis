@@ -105,7 +105,7 @@ export interface GameMessage {
 type Message =
   | WelcomeMessage | WorldMessage | BlockMessage | PositionMessage | FlagMessage
   | { t: 'bye'; id: string } | GameMessage;
-type Role = 'host' | 'guest';
+export type Role = 'host' | 'guest';
 
 interface Snapshot {
   data: Uint8Array;
@@ -219,6 +219,12 @@ export class Net {
   hostMeta: unknown = null;
   // Mensajes de juego recibidos (from es el id del jugador que lo manda, en el invitado siempre el anfitrión).
   onGame: ((message: GameMessage, from: string) => void) | null = null;
+  // Aviso cuando una partida ya abierta se termina (el anfitrión se fue, se cortó...). Lo usa el mundo de la familia.
+  onSessionEnd: ((reason: string, role: Role) => void) | null = null;
+  // Color elegido por el jugador en Ajustes (mundo de la familia). Con valor, el anfitrión respeta el de cada uno.
+  colorPref: number | null = null;
+  // Mundo de la familia: el anfitrión respeta el color que manda cada invitado.
+  trustColors = false;
   private session: Session | null = null;
   private roomSeed: number;
   private flags: Flags | null = null;
@@ -286,6 +292,29 @@ export class Net {
 
   setName(name: string): void {
     this.name = playerName(name);
+    // Con la partida abierta el nombre nuevo viaja en la próxima posición.
+    if (this.session) this.session.name = this.name;
+  }
+
+  // Cambia el color propio en mitad de la partida (Ajustes).
+  setColor(c: number | null): void {
+    this.colorPref = c === null ? null : readColor(c);
+    if (this.session && this.colorPref !== null) this.session.color = this.colorPref;
+  }
+
+  // Sala con código fijo (mundo de la familia). Sin PeerJS de respaldo: factory propia.
+  async hostRoom(code: string, name: string, factory?: PeerFactory): Promise<void> {
+    try {
+      this.beforeSend?.();
+    } catch (error) {
+      console.warn('Preparar partida', error);
+    }
+    await pause(50);
+    await this.start('host', code, name, factory);
+  }
+
+  joinRoom(code: string, name: string, factory?: PeerFactory): Promise<void> {
+    return this.start('guest', code, name, factory);
   }
 
   attachFlags(flags: Flags): void {
@@ -355,7 +384,7 @@ export class Net {
         return;
       }
       const session: Session = {
-        peer, role, hostId: id, name: this.name, color: 0, links: new Map(),
+        peer, role, hostId: id, name: this.name, color: this.colorPref ?? 0, links: new Map(),
         pending: { resolve, reject }, timer: 0, positions: 0, retries: 0,
       };
       this.session = session;
@@ -566,8 +595,9 @@ export class Net {
       if (!position || position.id === session.peer.id) return;
       if (session.role === 'host') {
         if (position.id !== link.connection.peer) return;
-        // El color lo decide el anfitrión, no el invitado.
-        position.c = link.color;
+        // El color lo decide el anfitrión, salvo en el mundo de la familia (cada uno elige el suyo).
+        if (this.colorPref !== null || this.trustColors) link.color = position.c;
+        else position.c = link.color;
         link.name = position.name;
       }
       this.players.receive(position);
@@ -593,7 +623,7 @@ export class Net {
       this.stop(session, new Error('Esa partida es de otra versión del juego. Actualizad los dos'));
       return;
     }
-    session.color = readColor(message.c);
+    session.color = this.colorPref ?? readColor(message.c);
     this.hostMeta = message.m ?? null;
     link.size = z;
     link.snapshot = null;
@@ -700,6 +730,7 @@ export class Net {
   private stop(session: Session, error: Error, showNotice = true): void {
     if (this.session !== session) return;
     this.session = null;
+    const wasOpen = !session.pending;
     window.clearTimeout(session.timer);
     window.clearInterval(session.positions);
     for (const link of session.links.values()) window.clearTimeout(link.timer);
@@ -711,5 +742,6 @@ export class Net {
       if (error.message === TEXT_TIMEOUT) this.notice(error.message);
       session.pending.reject(error);
     } else if (showNotice) this.notice(error.message);
+    if (wasOpen) this.onSessionEnd?.(error.message, session.role);
   }
 }

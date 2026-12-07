@@ -148,6 +148,9 @@ export class Online {
   private blocked = false;
   private room: string | null = null;
   private busy: Promise<void> | null = null;
+  // Verdadero cuando ya se miró la nube tras entrar (el mundo de la familia espera a esto).
+  settled = false;
+  onSettled: (() => void) | null = null;
 
   constructor(config: FirebaseConfig, private readonly slot: string, private readonly hooks: OnlineHooks) {
     const app = initializeApp(config);
@@ -207,6 +210,7 @@ export class Online {
     this.unsubPresence?.();
     this.unsubPresence = null;
     this.user = user;
+    this.settled = false;
     this.ready = false;
     this.blocked = false;
     this.lastHash = -1;
@@ -241,6 +245,25 @@ export class Online {
       this.emit({ note: 'No se pudo mirar la nube' });
     });
     this.timer = window.setInterval(() => void this.syncNow(), SYNC_INTERVAL_MS);
+    if (this.user !== user) return;
+    this.settled = true;
+    this.onSettled?.();
+  }
+
+  // Firestore y Realtime Database para el mundo de la familia (src/familia/).
+  get services(): { fs: Firestore; db: Database } {
+    return { fs: this.fs, db: this.db };
+  }
+
+  // Transporte solo por Firebase (sin la puerta de PeerJS): el mundo de la familia no admite cuentas de fuera.
+  familyPeer(id: string | null): PeerLike {
+    const user = this.user;
+    if (!user || this.state.phase !== 'in') throw new Error('Sin cuenta');
+    return new FirePeer({
+      db: this.db, uid: user.uid, nick: this.hooks.nick(), iceServers: ICE_SERVERS,
+      onRelay: () => this.hooks.onRelay(),
+      forceRelay: params.has('relay'),
+    }, id);
   }
 
   // ---------- Guardado en la nube ----------

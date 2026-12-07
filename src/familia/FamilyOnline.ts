@@ -1,0 +1,650 @@
+import {
+  Bytes, collection, doc, getDoc, getDocs, runTransaction, setDoc, writeBatch,
+  type DocumentReference, type Firestore,
+} from 'firebase/firestore';
+import {
+  get, onDisconnect, onValue, ref, remove, serverTimestamp, set, type Database, type Unsubscribe,
+} from 'firebase/database';
+import { decodeSave, encodeSave, type Online } from '../online/Online';
+import type { SaveData } from '../save/SaveGame';
+import { World } from '../world/World';
+import { gensFor } from '../world/gen/WorldGens';
+import { readPrefs, storePrefs, loadPrefs, NAME_KEY } from './Prefs';
+import type { BackupInfo, FamiliaDeps, FamilyApi, FamilyRole, Prefs, StartUi } from './types';
+
+// Mundo de la familia (v0.8.5). Ver docs/FAMILIA.md.
+// Nube: families/familia/world/main (semilla, época y trozos con la partida comprimida),
+// families/familia/backups/{id} (las 10 últimas copias) y users/{uid}/family/main (inventario, sitio y ajustes de cada uno).
+// Sala fija FAMI en Realtime Database: el primero que entra es el anfitrión, carga el mundo y lo guarda.
+
+const FAMILY = 'familia';
+const ROOM = 'FAMI';
+const PART_BYTES = 900 * 1000;
+const MAX_BACKUPS = 10;
+const SAVE_MS = 2 * 60 * 1000;
+const FIRST_SAVE_MS = 15 * 1000;
+const HANDOVER_MS = 25 * 1000;
+const ENTER_TIMEOUT_MS = 60 * 1000;
+export const OFF_KEY = 'apolis.familia.off';
+const NOTICE_KEY = 'apolis.familia.notice';
+
+interface WorldMeta {
+  v: number;
+  epoch: number;
+  seed: number;
+  updatedAt: number;
+  parts: number;
+  size: number;
+  by: string;
+}
+
+interface Personal {
+  inv?: string;
+  pos?: { x: number; y: number; z: number; yaw: number; pitch: number };
+  epoch?: number;
+  prefs?: Prefs;
+  nick?: string;
+  t?: number;
+}
+
+class Stale extends Error {}
+
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+
+function hash(bytes: Uint8Array): number {
+  let h = 2166136261;
+  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 16777619);
+  return h >>> 0;
+}
+
+function dayOf(t: number): string {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+// Mundo recién hecho: semilla nueva y sin cambios. La base (aldea, estructuras) se monta al entrar.
+function freshWorld(): SaveData {
+  const seed = 1 + Math.floor(Math.random() * 99998);
+  return {
+    version: 1,
+    seed,
+    world: new World(seed, gensFor(seed)).exportDiff(),
+    player: { x: 128.5, y: 40, z: 128.5, yaw: 0, pitch: 0 },
+    extras: { farming: [], crops: [], flags: [] },
+  };
+}
+
+// ---------- Nube (Firestore) ----------
+
+class FamilyCloud {
+  constructor(private readonly fs: Firestore, private readonly uid: string) {}
+
+  private get worldRef(): DocumentReference {
+    return doc(this.fs, 'families', FAMILY, 'world', 'main');
+  }
+
+  private backupRef(id: string): DocumentReference {
+    return doc(this.fs, 'families', FAMILY, 'backups', id);
+  }
+
+  private async readParts(base: DocumentReference, parts: number, size: number): Promise<Uint8Array> {
+    const all = new Uint8Array(size);
+    let at = 0;
+    for (let i = 0; i < parts; i++) {
+      const b = (await getDoc(doc(base, 'parts', String(i)))).get('b') as Bytes | undefined;
+      if (!b) throw new Error('Falta un trozo del mundo');
+      const p = b.toUint8Array();
+      all.set(p, at);
+      at += p.length;
+    }
+    if (at !== size) throw new Error('Mundo incompleto');
+    return all;
+  }
+
+  async meta(): Promise<WorldMeta | null> {
+    return ((await getDoc(this.worldRef)).data() as WorldMeta | undefined) ?? null;
+  }
+
+  async loadWorld(): Promise<{ meta: WorldMeta; bytes: Uint8Array } | null> {
+    const meta = await this.meta();
+    if (!meta) return null;
+    return { meta, bytes: await this.readParts(this.worldRef, meta.parts, meta.size) };
+  }
+
+  // Escribe el mundo solo si la época de la nube es la esperada (si alguien lo reinició, no se pisa).
+  async writeWorld(bytes: Uint8Array, expect: number, epoch: number, seed: number, by: string): Promise<void> {
+    const worldRef = this.worldRef;
+    await runTransaction(this.fs, async (tx) => {
+      const cur = (await tx.get(worldRef)).data() as WorldMeta | undefined;
+      if ((cur?.epoch ?? 0) !== expect) throw new Stale('Época distinta');
+      const parts = Math.max(1, Math.ceil(bytes.length / PART_BYTES));
+      for (let i = 0; i < parts; i++) {
+        tx.set(doc(worldRef, 'parts', String(i)), { b: Bytes.fromUint8Array(bytes.slice(i * PART_BYTES, (i + 1) * PART_BYTES)) });
+      }
+      for (let i = parts; i < (cur?.parts ?? 0); i++) tx.delete(doc(worldRef, 'parts', String(i)));
+      const meta: WorldMeta = { v: 1, epoch, seed, updatedAt: Date.now(), parts, size: bytes.length, by };
+      tx.set(worldRef, meta);
+    });
+  }
+
+  async listBackups(): Promise<Array<BackupInfo & { parts: number }>> {
+    const snap = await getDocs(collection(this.fs, 'families', FAMILY, 'backups'));
+    const out: Array<BackupInfo & { parts: number }> = [];
+    snap.forEach((d) => {
+      const v = d.data() as Partial<BackupInfo & { parts: number }>;
+      if (typeof v.t !== 'number' || typeof v.parts !== 'number') return;
+      out.push({ id: d.id, t: v.t, kind: v.kind ?? 'auto', by: String(v.by ?? ''), size: v.size ?? 0, parts: v.parts });
+    });
+    return out.sort((a, b) => b.t - a.t);
+  }
+
+  async writeBackup(bytes: Uint8Array, kind: BackupInfo['kind'], by: string, epoch: number, seed: number): Promise<void> {
+    const t = Date.now();
+    const id = `${String(t).padStart(15, '0')}-${this.uid.slice(0, 6)}`;
+    const base = this.backupRef(id);
+    const parts = Math.max(1, Math.ceil(bytes.length / PART_BYTES));
+    const batch = writeBatch(this.fs);
+    for (let i = 0; i < parts; i++) {
+      batch.set(doc(base, 'parts', String(i)), { b: Bytes.fromUint8Array(bytes.slice(i * PART_BYTES, (i + 1) * PART_BYTES)) });
+    }
+    batch.set(base, { t, kind, by, epoch, seed, parts, size: bytes.length });
+    await batch.commit();
+  }
+
+  async readBackup(id: string): Promise<{ bytes: Uint8Array; seed: number } | null> {
+    const base = this.backupRef(id);
+    const v = (await getDoc(base)).data() as { parts?: number; size?: number; seed?: number } | undefined;
+    if (!v?.parts || !v.size) return null;
+    return { bytes: await this.readParts(base, v.parts, v.size), seed: v.seed ?? 0 };
+  }
+
+  // Se quedan las 10 más nuevas. Las demás se borran con sus trozos.
+  async prune(): Promise<void> {
+    const list = await this.listBackups();
+    const old = list.slice(MAX_BACKUPS);
+    if (!old.length) return;
+    const batch = writeBatch(this.fs);
+    for (const b of old) {
+      for (let i = 0; i < b.parts; i++) batch.delete(doc(this.backupRef(b.id), 'parts', String(i)));
+      batch.delete(this.backupRef(b.id));
+    }
+    await batch.commit();
+  }
+
+  private get personalRef(): DocumentReference {
+    return doc(this.fs, 'users', this.uid, 'family', 'main');
+  }
+
+  async loadPersonal(): Promise<Personal | null> {
+    return ((await getDoc(this.personalRef)).data() as Personal | undefined) ?? null;
+  }
+
+  async savePersonal(p: Personal): Promise<void> {
+    await setDoc(this.personalRef, p, { merge: true });
+  }
+}
+
+// ---------- Sesión de la familia ----------
+
+export class FamilySession implements FamilyApi {
+  role: FamilyRole = 'off';
+  engaged = false;
+  private readonly db: Database;
+  private readonly uid: string;
+  private readonly cloud: FamilyCloud;
+  private epoch = 0;
+  private hostUid: string | null = null;
+  private lostHost: string | null = null;
+  private frozen = false;
+  private leaving = false;
+  private lastWorldHash = -1;
+  private lastPersonalHash = '';
+  private loadedBytes: Uint8Array | null = null;
+  private subs: Unsubscribe[] = [];
+  private timers: number[] = [];
+  private rejoining = false;
+  private resetSeen: unknown = undefined;
+
+  constructor(private readonly online: Online, private readonly deps: FamiliaDeps, private readonly ui: StartUi,
+    private readonly onPrefs: (p: Prefs) => void) {
+    const { fs, db } = online.services;
+    this.db = db;
+    this.uid = online.uid!;
+    this.cloud = new FamilyCloud(fs, this.uid);
+    deps.net.onSessionEnd = (_reason, role) => void this.onLost(role);
+  }
+
+  private nick(): string {
+    return this.deps.net.myName;
+  }
+
+  private factory = (id: string | null) => this.online.familyPeer(id);
+
+  // Al entrar con la cuenta (o al recargar con ella): a la partida de la familia sin pulsar nada.
+  autoStart(): void {
+    let off = false;
+    try { off = sessionStorage.getItem(OFF_KEY) === '1'; } catch { /* nada */ }
+    if (off) {
+      this.ui.offline(true);
+      return;
+    }
+    if (this.role !== 'off' || this.deps.playing()) return;
+    void this.begin();
+  }
+
+  private async begin(): Promise<void> {
+    this.engaged = true;
+    this.role = 'connecting';
+    this.deps.net.trustColors = true;
+    this.ui.busy('🏡 Entrando en el mundo de la familia…');
+    await this.pullPrefs().catch(() => {});
+    this.registerMember();
+    this.watchReset();
+    // Si dos entran a la vez, se dan un momento para verse (gana el uid menor).
+    await sleep(1500);
+    const role = await this.elect(false);
+    if (!role) {
+      this.engaged = false;
+      this.role = 'off';
+      void remove(ref(this.db, `family/members/${this.uid}`)).catch(() => {});
+      this.ui.free('No se pudo entrar en el mundo de la familia. Juega en tu mundo de este móvil');
+      return;
+    }
+    this.deps.lobby.enter();
+  }
+
+  // Ajustes guardados en la nube: si son más nuevos que los del móvil, se usan.
+  private async pullPrefs(): Promise<void> {
+    const p = await this.cloud.loadPersonal();
+    const cloud = readPrefs(p?.prefs);
+    if (cloud && cloud.t > loadPrefs().t) {
+      storePrefs(cloud);
+      this.onPrefs(cloud);
+    }
+    if (p?.nick && cloud && cloud.t >= loadPrefs().t) {
+      try { localStorage.setItem(NAME_KEY, p.nick); } catch { /* nada */ }
+      this.deps.net.setName(p.nick);
+    }
+  }
+
+  private registerMember(): void {
+    const me = ref(this.db, `family/members/${this.uid}`);
+    // Tras cortes de conexión se vuelve a apuntar (onDisconnect se gasta al desconectar).
+    this.subs.push(onValue(ref(this.db, '.info/connected'), (snap) => {
+      if (snap.val() !== true || !this.engaged) return;
+      void onDisconnect(me).remove().then(() => set(me, { nick: this.nick(), t: serverTimestamp() })).catch(() => {});
+    }));
+  }
+
+  private watchReset(): void {
+    this.subs.push(onValue(ref(this.db, 'family/reset'), (snap) => {
+      const v = snap.val() as { epoch?: number; by?: string; kind?: string; t?: number } | null;
+      const key = v?.t ?? null;
+      if (this.resetSeen === undefined) {
+        this.resetSeen = key;
+        return;
+      }
+      if (key === this.resetSeen || !v) return;
+      this.resetSeen = key;
+      const by = v.by || 'Alguien';
+      const text = v.kind === 'restore' ? `🌍 ${by} ha recuperado un mundo guardado`
+        : v.kind === 'upload' ? `🌍 ${by} ha traído su mundo a la familia`
+          : `🌍 ${by} ha empezado un mundo nuevo para la familia`;
+      this.frozen = true;
+      this.reloadWith(text, 2500);
+    }));
+  }
+
+  private reloadWith(text: string, ms: number): void {
+    this.leaving = true;
+    this.deps.say(text);
+    this.ui.busy(text);
+    try { sessionStorage.setItem(NOTICE_KEY, text); } catch { /* nada */ }
+    window.setTimeout(() => location.reload(), ms);
+  }
+
+  // Elige anfitrión: si hay uno, se une. Si no, el de uid menor carga el mundo y abre la sala.
+  // playing: ya está jugando (perdió al anfitrión). Si le toca ser anfitrión, guarda y recarga.
+  private async elect(playing: boolean): Promise<'host' | 'guest' | null> {
+    const start = Date.now();
+    let waited = 0;
+    for (;;) {
+      if (this.leaving) return null;
+      if (!playing && Date.now() - start > ENTER_TIMEOUT_MS) return null;
+      let host: { uid?: string } | null = null;
+      let members: Record<string, unknown> = {};
+      let handover: { uid?: string; t?: number } | null = null;
+      try {
+        [host, members, handover] = await Promise.all([
+          get(ref(this.db, `rooms/${ROOM}/host`)).then((s) => s.val() as { uid?: string } | null),
+          get(ref(this.db, 'family/members')).then((s) => (s.val() ?? {}) as Record<string, unknown>),
+          get(ref(this.db, 'family/handover')).then((s) => s.val() as { uid?: string; t?: number } | null),
+        ]);
+      } catch {
+        await sleep(3000);
+        continue;
+      }
+      if (host?.uid && host.uid !== this.uid) {
+        // Sala vieja de un anfitrión que ya se fue: se espera a que la base de datos la borre.
+        if (host.uid === this.lostHost && !members[host.uid]) {
+          await sleep(2000);
+          continue;
+        }
+        if (!playing) this.ui.busy('🏡 Uniéndome al mundo de la familia…');
+        try {
+          await this.deps.net.joinRoom(ROOM, this.nick(), this.factory);
+        } catch (error) {
+          console.warn('Familia: unirse', error);
+          await sleep(2500);
+          continue;
+        }
+        this.role = 'guest';
+        this.hostUid = host.uid;
+        const meta = await this.cloud.meta().catch(() => null);
+        this.epoch = meta?.epoch ?? 0;
+        return 'guest';
+      }
+      const ho = handover?.uid && Date.now() - (handover.t ?? 0) < HANDOVER_MS ? handover.uid : null;
+      const ids = Object.keys(members).filter((u) => u !== this.lostHost).sort();
+      const mine = ho ? ho === this.uid : (ids.length === 0 || ids[0] === this.uid || waited >= 15000);
+      if (!mine) {
+        await this.waitHost(4000);
+        waited += 4000;
+        continue;
+      }
+      if (playing) {
+        // Ya jugando como invitado: se guarda lo que hay en memoria y se recarga como anfitrión.
+        await this.becomeHost();
+        return null;
+      }
+      this.ui.busy('🏡 Cargando el mundo de la familia…');
+      try {
+        await this.loadAsHost();
+        await this.deps.net.hostRoom(ROOM, this.nick(), this.factory);
+      } catch (error) {
+        console.warn('Familia: abrir sala', error);
+        await sleep(1500);
+        continue;
+      }
+      this.role = 'host';
+      this.hostUid = this.uid;
+      if (ho === this.uid) void remove(ref(this.db, 'family/handover')).catch(() => {});
+      this.watchMyRoom();
+      return 'host';
+    }
+  }
+
+  private waitHost(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      let done = false;
+      let unsub: Unsubscribe | null = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        unsub?.();
+        resolve();
+      };
+      unsub = onValue(ref(this.db, `rooms/${ROOM}/host`), (s) => { if (s.exists()) window.setTimeout(finish, 300); }, finish);
+      window.setTimeout(finish, ms);
+    });
+  }
+
+  private async loadAsHost(): Promise<void> {
+    let cur = await this.cloud.loadWorld();
+    if (!cur) {
+      // Primera vez: mundo nuevo para la familia.
+      const fresh = freshWorld();
+      const bytes = await encodeSave(fresh);
+      try {
+        await this.cloud.writeWorld(bytes, 0, 1, fresh.seed, this.nick());
+      } catch (error) {
+        if (!(error instanceof Stale)) throw error;
+      }
+      cur = await this.cloud.loadWorld();
+      if (!cur) throw new Error('Sin mundo');
+    }
+    const save = await decodeSave(cur.bytes);
+    this.epoch = cur.meta.epoch;
+    this.loadedBytes = cur.bytes;
+    this.lastWorldHash = hash(cur.bytes);
+    await this.deps.useSave(save);
+  }
+
+  // El anfitrión vigila su sala: si desaparece o es de otro, deja de serlo.
+  private watchMyRoom(): void {
+    let first = true;
+    this.subs.push(onValue(ref(this.db, `rooms/${ROOM}/host`), (snap) => {
+      const v = snap.val() as { uid?: string } | null;
+      if (first) { first = false; if (v?.uid === this.uid) return; }
+      if (this.role === 'host' && v?.uid !== this.uid && !this.leaving) void this.onLost('host');
+    }));
+  }
+
+  // main avisa cuando la partida ya está montada.
+  entered(): void {
+    if (!this.engaged || this.role === 'off' || this.role === 'connecting') return;
+    void this.afterEnter();
+  }
+
+  private async afterEnter(): Promise<void> {
+    let notice = '';
+    try {
+      notice = sessionStorage.getItem(NOTICE_KEY) ?? '';
+      sessionStorage.removeItem(NOTICE_KEY);
+    } catch { /* nada */ }
+    const p = await this.cloud.loadPersonal().catch(() => null);
+    if (p?.inv) {
+      try { this.deps.inventory.deserialize(JSON.parse(p.inv)); } catch { /* nada */ }
+    }
+    const pos = p?.pos;
+    if (pos && p?.epoch === this.epoch && [pos.x, pos.y, pos.z].every(Number.isFinite) && Math.abs(pos.x) < 4096 && Math.abs(pos.z) < 4096) {
+      this.deps.player.pos.set(pos.x, pos.y, pos.z);
+      this.deps.player.yaw = pos.yaw;
+      this.deps.player.pitch = pos.pitch;
+      this.deps.player.vel.set(0, 0, 0);
+    } else {
+      this.deps.spawn();
+    }
+    this.deps.say(notice || (this.role === 'host' ? '🏡 Mundo de la familia' : '🏡 Estás en el mundo de la familia'));
+    this.startTimers();
+    if (this.role === 'host') void this.dailyBackup().catch((e) => console.warn('Copia del día', e));
+  }
+
+  private startTimers(): void {
+    if (this.timers.length) return;
+    this.timers.push(window.setInterval(() => { void this.saveWorld(); void this.savePersonal(); }, SAVE_MS));
+    this.timers.push(window.setTimeout(() => void this.saveWorld(), FIRST_SAVE_MS));
+    const flush = () => { void this.saveWorld(); void this.savePersonal(); };
+    addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+    addEventListener('pagehide', () => {
+      flush();
+      // Al cerrar la app, la sala y la presencia se borran ya: el relevo no espera al corte del servidor.
+      if (this.leaving) return;
+      void remove(ref(this.db, `family/members/${this.uid}`)).catch(() => {});
+      if (this.role === 'host') this.deps.net.close();
+    });
+  }
+
+  // Copia automática: la primera partida de cada día.
+  private async dailyBackup(): Promise<void> {
+    if (!this.loadedBytes) return;
+    const list = await this.cloud.listBackups();
+    const today = dayOf(Date.now());
+    if (list.some((b) => b.kind === 'auto' && dayOf(b.t) === today)) return;
+    const save = await decodeSave(this.loadedBytes);
+    await this.cloud.writeBackup(this.loadedBytes, 'auto', '', this.epoch, save.seed);
+    await this.cloud.prune();
+  }
+
+  // Partida actual como la guarda el anfitrión (sin inventario: cada uno tiene el suyo).
+  private async snapshot(): Promise<SaveData | null> {
+    if (this.role === 'host') {
+      const s = this.deps.collect();
+      s.extras = { ...s.extras };
+      delete s.extras.inventory;
+      return s;
+    }
+    if (this.role !== 'guest') return null;
+    // Invitado: lo del anfitrión en la nube con los bloques, cofres, banderas y hora que tiene en memoria.
+    const cur = await this.cloud.loadWorld();
+    if (!cur) return null;
+    const s = await decodeSave(cur.bytes);
+    if (s.seed !== this.deps.world.seed) return s;
+    s.world = this.deps.world.exportDiff();
+    const chests = this.deps.game()?.crafting.chests.serialize();
+    s.extras = { ...s.extras, flags: this.deps.flags.serialize(), time: this.deps.dayNight.serialize() };
+    if (chests !== undefined) s.extras.chests = chests;
+    return s;
+  }
+
+  private async saveWorld(force = false): Promise<void> {
+    if (this.role !== 'host' || this.frozen) return;
+    try {
+      const s = await this.snapshot();
+      if (!s) return;
+      const bytes = await encodeSave(s);
+      const h = hash(bytes);
+      if (h === this.lastWorldHash && !force) return;
+      await this.cloud.writeWorld(bytes, this.epoch, this.epoch, s.seed, this.nick());
+      this.lastWorldHash = h;
+      this.loadedBytes = bytes;
+    } catch (error) {
+      if (error instanceof Stale) this.frozen = true;
+      else console.warn('Familia: guardar mundo', error);
+    }
+  }
+
+  private async savePersonal(extra: Partial<Personal> = {}): Promise<void> {
+    if (!this.engaged || this.role === 'connecting') {
+      if (Object.keys(extra).length) await this.cloud.savePersonal({ ...extra, t: Date.now() }).catch(() => {});
+      return;
+    }
+    const { player, inventory } = this.deps;
+    const p: Personal = {
+      inv: JSON.stringify(inventory.serialize()),
+      pos: { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, pitch: player.pitch },
+      epoch: this.epoch,
+      ...extra,
+    };
+    const key = JSON.stringify(p);
+    if (key === this.lastPersonalHash && !Object.keys(extra).length) return;
+    await this.cloud.savePersonal({ ...p, t: Date.now() }).then(() => { this.lastPersonalHash = key; })
+      .catch((e) => console.warn('Familia: guardar perfil', e));
+  }
+
+  savePrefs(prefs: Prefs, nick: string): void {
+    void this.savePersonal({ prefs, nick });
+    if (this.engaged) void set(ref(this.db, `family/members/${this.uid}`), { nick, t: serverTimestamp() }).catch(() => {});
+  }
+
+  // Se perdió la partida: el invitado busca al nuevo anfitrión, el anfitrión guarda y vuelve a entrar.
+  private async onLost(role: 'host' | 'guest'): Promise<void> {
+    if (!this.engaged || this.leaving || this.frozen) return;
+    if (role === 'host' || this.role === 'host') {
+      this.leaving = true;
+      await this.saveWorld(true);
+      await this.savePersonal();
+      this.reloadWith('🏡 Volviendo al mundo de la familia…', 300);
+      return;
+    }
+    if (this.rejoining) return;
+    this.rejoining = true;
+    this.lostHost = this.hostUid;
+    this.role = 'connecting';
+    this.deps.say('🏡 El que guardaba el mundo se ha ido. Seguimos jugando…');
+    try {
+      const role = await this.elect(true);
+      if (role === 'guest') {
+        // Cofres del nuevo anfitrión (llegan con el mundo).
+        const meta = this.deps.net.hostMeta as { chests?: unknown } | null;
+        if (meta?.chests) this.deps.game()?.crafting.chests.deserialize(meta.chests);
+        this.deps.say('🏡 ¡Seguimos en el mundo de la familia!');
+      }
+    } finally {
+      this.rejoining = false;
+    }
+  }
+
+  // Relevo: este móvil pasa a guardar el mundo. Sube lo que tiene en memoria y recarga.
+  private async becomeHost(): Promise<void> {
+    if (this.leaving) return;
+    this.leaving = true;
+    await set(ref(this.db, 'family/handover'), { uid: this.uid, t: Date.now() }).catch(() => {});
+    const prev = this.role;
+    this.role = 'guest';
+    try {
+      const s = await this.snapshot();
+      if (s) await this.cloud.writeWorld(await encodeSave(s), this.epoch, this.epoch, s.seed, this.nick());
+    } catch (error) {
+      console.warn('Familia: relevo', error);
+    }
+    this.role = prev;
+    await this.savePersonal();
+    this.reloadWith('🏡 Ahora tu móvil guarda el mundo de la familia', 400);
+  }
+
+  // ---------- Copias, reinicio, recuperar y subir ----------
+
+  listBackups(): Promise<BackupInfo[]> {
+    return this.cloud.listBackups();
+  }
+
+  private async replaceWorld(kind: 'reset' | 'restore' | 'upload', next: { bytes: Uint8Array; seed: number }): Promise<void> {
+    const cur = await this.cloud.loadWorld();
+    const by = this.nick();
+    if (cur) {
+      // Copia de lo que hay ahora (con lo último de la memoria si se está jugando).
+      let bytes = cur.bytes;
+      let seed = cur.meta.seed;
+      try {
+        const s = await this.snapshot();
+        if (s) { bytes = await encodeSave(s); seed = s.seed; }
+      } catch { /* se copia lo de la nube */ }
+      await this.cloud.writeBackup(bytes, kind, by, cur.meta.epoch, seed);
+    }
+    const expect = cur?.meta.epoch ?? 0;
+    const epoch = expect + 1;
+    this.frozen = true;
+    try {
+      await this.cloud.writeWorld(next.bytes, expect, epoch, next.seed, by);
+    } catch (error) {
+      this.frozen = false;
+      throw error;
+    }
+    await this.cloud.prune().catch(() => {});
+    await set(ref(this.db, 'family/reset'), { epoch, by, kind, t: serverTimestamp() });
+    // Quien lo hace sin estar jugando en la familia no recibe su propio aviso: se recarga igual.
+    if (!this.engaged) this.reloadWith('🌍 Listo', 1500);
+  }
+
+  async resetWorld(): Promise<string> {
+    const fresh = freshWorld();
+    await this.replaceWorld('reset', { bytes: await encodeSave(fresh), seed: fresh.seed });
+    return 'Mundo nuevo listo. Todos volvéis a empezar en él';
+  }
+
+  async restore(id: string): Promise<string> {
+    const b = await this.cloud.readBackup(id);
+    if (!b) return 'No se encontró esa copia';
+    const save = await decodeSave(b.bytes);
+    await this.replaceWorld('restore', { bytes: b.bytes, seed: save.seed });
+    return 'Mundo recuperado';
+  }
+
+  async uploadLocal(save: SaveData): Promise<string> {
+    const s: SaveData = { ...save, extras: { ...save.extras } };
+    delete s.extras.inventory;
+    await this.replaceWorld('upload', { bytes: await encodeSave(s), seed: s.seed });
+    return 'Tu mundo ya es el de la familia';
+  }
+
+  async leave(): Promise<void> {
+    this.leaving = true;
+    await this.saveWorld(true);
+    await this.savePersonal();
+    this.subs.forEach((u) => u());
+    this.subs = [];
+    await remove(ref(this.db, `family/members/${this.uid}`)).catch(() => {});
+    this.deps.net.close();
+  }
+}

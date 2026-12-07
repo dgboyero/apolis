@@ -13,7 +13,8 @@ interface RemoteDragon {
 }
 
 // Colores de jugador: el 0 es siempre el anfitrión. Los reparte el anfitrión al entrar.
-export const PLAYER_COLORS = [0x2f6fd6, 0xe0712c, 0x8651ad, 0x2fa35a];
+// Los 4 primeros los reparte el anfitrión. Los demás se pueden elegir en Ajustes (v0.8.5).
+export const PLAYER_COLORS = [0x2f6fd6, 0xe0712c, 0x8651ad, 0x2fa35a, 0xd63c3c, 0xe8c12a, 0x2cb8c9, 0xd65ca8];
 
 interface Avatar {
   group: THREE.Group;

@@ -57,6 +57,7 @@ import { MapView } from './ui/MapView';
 import { Granja, minesPickaxe } from './granja/Granja';
 import { Learning } from './learn/Learning';
 import { mountKidUi } from './ui/KidUi';
+import { mountFamilia } from './familia';
 import { Fun } from './fun/Fun';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -591,7 +592,7 @@ fun.mathLock = (title, onOk) => {
   return true;
 };
 mapView.extraMarkers.add(() => fun.mapMarkers());
-mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest });
+mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest, settings: () => familia.openSettings() });
 const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || dimensions.busy || dimensions.portals.isChoosing || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
@@ -711,9 +712,14 @@ const collect = (): SaveData => {
 let stopAuto: () => void = () => {};
 // undefined mientras se lee el guardado, null si no hay.
 let loadedSave: SaveData | null | undefined = undefined;
-const savedGame: Promise<SaveData | null> = saveGame.load(SAVE_SLOT).then((s) => {
+let savedGame: Promise<SaveData | null> = saveGame.load(SAVE_SLOT).then((s) => {
   // Si ya estás en la partida de un amigo, tu guardado no pisa su mundo.
   if (!s || net.isGuest) return (loadedSave = null);
+  applySave(s);
+  return s;
+}).catch(() => (loadedSave = null));
+// Pone una partida guardada en el mundo (la del móvil o, con cuenta, la del mundo de la familia).
+function applySave(s: SaveData): void {
   loadedSave = s;
   // Semilla del guardado y cambios del jugador. La base (aldea, estructuras) se rehace al montar la partida.
   world.reset(s.seed, gensFor(s.seed));
@@ -727,8 +733,7 @@ const savedGame: Promise<SaveData | null> = saveGame.load(SAVE_SLOT).then((s) =>
   player.yaw = s.player.yaw;
   player.pitch = s.player.pitch;
   gameSeed = s.seed;
-  return s;
-}).catch(() => (loadedSave = null));
+}
 saveGame.mountNewWorldButton(async () => {
   stopAuto();
   await saveGame.remove(SAVE_SLOT);
@@ -753,9 +758,10 @@ const lobby = new Lobby(startEl, net, async () => {
   if (isGuest) gameSeed = net.seed;
   game ??= buildGame(isGuest ? null : save, isGuest);
   if (isGuest || !save) spawn();
-  if (!isGuest) stopAuto = saveGame.startAutoSave(SAVE_SLOT, collect);
+  // En el mundo de la familia el móvil guarda una copia aparte: su mundo propio no se toca.
+  if (!isGuest) stopAuto = saveGame.startAutoSave(familia.active ? 'familia' : SAVE_SLOT, collect);
   // El invitado no guarda ni puede borrar su propio mundo desde la partida del amigo.
-  else document.getElementById('new-world-btn')?.setAttribute('hidden', '');
+  if (isGuest || familia.active) document.getElementById('new-world-btn')?.setAttribute('hidden', '');
   flags.onChange?.();
   inventory.creative = settings.mode === 'creative';
   refreshCounts();
@@ -768,6 +774,7 @@ const lobby = new Lobby(startEl, net, async () => {
   if (localStorage.getItem('apolis.buildChallenge')) void startBuildChallenges(false).catch(() => {});
   dailyReward.arm();
   fun.start();
+  familia.entered();
 });
 // Selector de modo y dificultad dentro de la pantalla de inicio, debajo del nombre.
 mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
@@ -777,7 +784,7 @@ mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
 lobby.players = () => [net.myName, ...remotePlayers.list().map((p) => p.name)];
 const online = mountOnline(startEl, lobby, SAVE_SLOT, {
   nick: () => myName(),
-  currentSave: async () => (playing && !isGuest && game ? collect() : saveGame.load(SAVE_SLOT)),
+  currentSave: async () => (playing && !isGuest && game && !familia.active ? collect() : saveGame.load(SAVE_SLOT)),
   writeLocalSave: (data) => saveGame.save(SAVE_SLOT, data),
   playingOwn: () => playing && !isGuest,
   playing: () => playing,
@@ -789,6 +796,17 @@ const online = mountOnline(startEl, lobby, SAVE_SLOT, {
 });
 void online.ready.then((svc) => {
   if (svc) net.peerFactory = (id) => svc.makePeer(id, net.defaultPeerFactory);
+});
+// Mundo de la familia (v0.8.5, src/familia/): con la cuenta se entra solo en el mundo compartido. Y Ajustes.
+const familia = mountFamilia({
+  net, lobby, startEl, online: online.ready, world, player, inventory, flags, dayNight,
+  game: () => game, collect, playing: () => playing, spawn, say: (text) => health.say(text),
+  useSave: async (s) => {
+    await savedGame;
+    applySave(s);
+    savedGame = Promise.resolve(s);
+  },
+  saveGame, localSlot: SAVE_SLOT, audio, input, renderer, chooseGrade: () => void learning.pad.chooseGrade(),
 });
 
 addEventListener('resize', () => {
@@ -908,7 +926,7 @@ if (new URLSearchParams(location.search).has('debug')) {
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }
 if (new URLSearchParams(location.search).has('prueba')) {
-  Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, entitySync, ctx, game: () => game, online: () => online.ready } });
+  Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, entitySync, ctx, game: () => game, online: () => online.ready, familia, inventory } });
 }
 
 // Instalable (PWA): el service worker guarda el juego para abrirlo sin red tras la primera vez.

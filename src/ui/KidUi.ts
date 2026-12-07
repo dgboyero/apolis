@@ -6,6 +6,8 @@ export interface KidUiHooks {
   academy: () => void;
   chooseGrade: () => void;
   isGuest: () => boolean;
+  // Ajustes (src/familia/): nombre, color, sonido, cámara, calidad, mundo de la familia y cuenta.
+  settings?: () => void;
 }
 
 export function mountKidUi(hooks: KidUiHooks): void {
@@ -50,6 +52,7 @@ export function mountKidUi(hooks: KidUiHooks): void {
         b.innerHTML = `<span>${now ? '🔊' : '🔇'}</span> ${now ? 'Sonido: sí' : 'Sonido: no'}`;
       });
     }
+    if (hooks.settings) row('⚙️', 'Ajustes', () => { menu.close(); hooks.settings!(); }).dataset.settingsOpen = '';
     row('🎓', 'Academia de mates', () => { menu.close(); hooks.academy(); });
     row('🎒', 'Cambiar mi curso', () => { menu.close(); hooks.chooseGrade(); });
     row('⛶', 'Pantalla completa', () => {

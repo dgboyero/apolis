@@ -43,6 +43,23 @@
           }
         }
       }
+    },
+    "family": {
+      ".read": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+      "members": {
+        "$uid": {
+          ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true && auth.uid == $uid",
+          ".validate": "!newData.exists() || newData.hasChildren(['nick', 't'])"
+        }
+      },
+      "handover": {
+        ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+        ".validate": "!newData.exists() || newData.child('uid').val() == auth.uid"
+      },
+      "reset": {
+        ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+        ".validate": "newData.hasChildren(['epoch', 'by', 'kind', 't'])"
+      }
     }
   }
 }
