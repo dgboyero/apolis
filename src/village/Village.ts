@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
+import { addContextButton } from '../ui/ContextActions';
 import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL, type World } from '../world/World';
 import { NpcModel } from './NpcModel';
@@ -468,7 +469,7 @@ export class Village {
       if (this.activeShop) this.onOpenShop(this.activeShop);
     });
 
-    this.ctx.hud.appendChild(btn);
+    addContextButton(this.ctx.hud, btn);
     return btn;
   }
 

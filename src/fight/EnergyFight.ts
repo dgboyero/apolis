@@ -1,3 +1,5 @@
+import { debugHook } from '../game/debugHook';
+
 type FightResult = 'win' | 'lose' | 'quit';
 type FightOptions = {
   enemyName: string;
@@ -363,6 +365,7 @@ class EnergyRound {
       });
       const finish = (): void => {
         if (signal.aborted) return;
+        debugHook('__apolisFight', null);
         this.events.abort();
         observer.disconnect();
         cancelAnimationFrame(this.frame);
@@ -395,6 +398,7 @@ class EnergyRound {
 
       if (document.pointerLockElement) document.exitPointerLock();
       document.body.append(this.dialog);
+      debugHook('__apolisFight', this);
       this.dialog.showModal();
       this.stage.focus();
       this.resize(ctx);
@@ -853,6 +857,8 @@ class EnergyRound {
     this.exit.disabled = true;
     for (const button of this.buttons.values()) button.disabled = true;
     this.endHeading.textContent = this.result === 'win' ? '¡HAS GANADO!' : '¡Casi! Inténtalo otra vez';
+    // Al terminar no se «sale»: se sigue jugando en el mundo, como en la lucha clásica.
+    this.endExit.textContent = 'Continuar';
     this.end.hidden = false;
     this.endExit.setAttribute('aria-describedby', this.endHeading.id);
     this.endExit.focus();

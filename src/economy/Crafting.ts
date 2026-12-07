@@ -95,6 +95,8 @@ export class Crafting {
   private tableNearby = false;
   private timeUntilTableCheck = 0;
   private refreshPending = false;
+  // Aviso de lo último fabricado para que se note que ha funcionado.
+  private made: string | null = null;
 
   constructor(
     private readonly ctx: GameContext,
@@ -146,6 +148,7 @@ export class Crafting {
   }
 
   private showBackpack(): void {
+    this.made = null;
     this.view = 'things';
     this.openedChest = null;
     this.panel.show('🎒 Mochila');
@@ -264,6 +267,11 @@ export class Crafting {
   private renderRecipes(): HTMLElement {
     this.tableNearby = this.hasWorkbench();
     const section = document.createElement('section');
+    if (this.made) {
+      const done = paragraph(this.made);
+      done.style.cssText = 'position:sticky;top:0;z-index:1;padding:8px 12px;border-radius:12px;background:#d8f5d0;font-weight:700';
+      section.append(done);
+    }
     section.append(paragraph(this.tableNearby ? 'Tienes una mesa cerca.' : 'Ponte junto a una mesa de trabajo 🛠️ y podrás fabricar más.'));
 
     for (const recipe of RECIPES) {
@@ -296,7 +304,9 @@ export class Crafting {
     for (const { item, amount } of recipe.ingredients) {
       takeFromInventory(this.ctx.inventory, item, amount);
     }
-    this.ctx.inventory.add(recipe.output.item, recipe.output.amount);
+    const item = recipe.output.item;
+    this.made = `✅ ¡Hecho! Ya tienes ${itemName(item)} ×${this.ctx.inventory.count(item) + recipe.output.amount}`;
+    this.ctx.inventory.add(item, recipe.output.amount);
     familyEvent('craft');
   }
 

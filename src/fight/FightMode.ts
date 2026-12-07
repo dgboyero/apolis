@@ -1,3 +1,5 @@
+import { debugHook } from '../game/debugHook';
+
 type FightResult = 'win' | 'lose' | 'quit';
 type FightOptions = {
   enemyName: string;
@@ -441,6 +443,7 @@ class FightRound {
 
     return new Promise<FightResult>((resolve) => {
       const finish = (result: FightResult): void => {
+        debugHook('__apolisFight', null);
         this.events.abort();
         cancelAnimationFrame(this.frame);
         this.dialog.close();
@@ -473,6 +476,7 @@ class FightRound {
 
       releasePointerLock();
       document.body.append(this.dialog);
+      debugHook('__apolisFight', this);
       this.dialog.showModal();
       this.updateDisplay();
 

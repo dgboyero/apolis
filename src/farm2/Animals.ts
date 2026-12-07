@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
+import { addContextButton } from '../ui/ContextActions';
 import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
 import { lerpAngle, type SyncEntity } from '../mobs/MobSupport';
@@ -163,7 +164,7 @@ export class Animals {
     }
 
     this.feedBtn = this.buildFeedButton();
-    ctx.hud.appendChild(this.feedBtn);
+    addContextButton(ctx.hud, this.feedBtn);
     ctx.inventory.onChange(() => this.consumeBoughtAnimals());
   }
 

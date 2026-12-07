@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
+import { addContextButton } from '../ui/ContextActions';
 import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
 
@@ -102,7 +103,8 @@ export class Chapters {
     this.menu = document.createElement('div');
     this.menu.className = 'chapter-menu';
     this.menu.hidden = true;
-    ctx.hud.append(this.enterBtn, this.menuBtn, this.menu);
+    addContextButton(ctx.hud, this.enterBtn);
+    ctx.hud.append(this.menuBtn, this.menu);
     injectStyles();
   }
 

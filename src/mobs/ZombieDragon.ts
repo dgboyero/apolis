@@ -200,6 +200,7 @@ export class ZombieDragon {
     icon.style.fontSize = '25px';
 
     this.button.type = 'button';
+    this.button.id = 'btn-dragon';
     this.button.hidden = true;
     this.button.append(icon, this.buttonLabel);
     Object.assign(this.button.style, {

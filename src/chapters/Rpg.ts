@@ -1,5 +1,7 @@
 // Capitulo de rol por turnos 2D en pixel art para Apolis
 
+import { debugHook } from '../game/debugHook';
+
 export type RpgHeroId = 'hugo' | 'iker';
 
 export interface RpgOptions {
@@ -1144,7 +1146,7 @@ export async function playRpg(opts: RpgOptions): Promise<RpgResult> {
     const hudBar = document.createElement('div');
     Object.assign(hudBar.style, {
       display: 'flex',
-      flexWrap: 'wrap',
+      flexWrap: 'nowrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: '8px',
@@ -1159,7 +1161,9 @@ export async function playRpg(opts: RpgOptions): Promise<RpgResult> {
       display: 'flex',
       flexWrap: 'wrap',
       alignItems: 'center',
-      gap: '8px'
+      gap: '8px',
+      flex: '1',
+      minWidth: '0'
     });
 
     const chapterBadge = document.createElement('div');
@@ -1197,6 +1201,7 @@ export async function playRpg(opts: RpgOptions): Promise<RpgResult> {
     });
     quitBtn.style.minHeight = '56px';
     quitBtn.style.padding = '8px 16px';
+    quitBtn.style.flexShrink = '0';
 
     hudBar.append(hudLeft, quitBtn);
 
@@ -1477,7 +1482,9 @@ export async function playRpg(opts: RpgOptions): Promise<RpgResult> {
           fontWeight: '700',
           border: '2px solid rgba(255,255,255,0.2)'
         });
-        pill.textContent = `${h.name} Nv.${h.level} | Vida ${h.hp}/${h.maxHp} | Magia ${h.mp}/${h.maxMp}`;
+        // Corto para que la barra quepa en una fila en el móvil en horizontal.
+        pill.textContent = `${h.name} Nv.${h.level} ❤️ ${h.hp}/${h.maxHp} ✨ ${h.mp}/${h.maxMp}`;
+        pill.title = `Vida ${h.hp} de ${h.maxHp}. Magia ${h.mp} de ${h.maxMp}`;
         heroHudContainer.appendChild(pill);
       }
       coinsBadge.textContent = `Monedas: ${coins}`;
@@ -2466,6 +2473,7 @@ export async function playRpg(opts: RpgOptions): Promise<RpgResult> {
     function finishGame(result: 'win' | 'lose' | 'quit', items: string[]): void {
       if (finished) return;
       finished = true;
+      debugHook('__apolisChapter', null);
       window.cancelAnimationFrame(rafId);
       clearBattleTimers();
       window.removeEventListener('resize', resizeCanvas);
@@ -2474,6 +2482,14 @@ export async function playRpg(opts: RpgOptions): Promise<RpgResult> {
       resolve({ result, coins, items });
     }
 
+    // Pruebas: lucha contra el jefe con un punto de vida para comprobar el final.
+    debugHook('__apolisChapter', {
+      boss: () => {
+        startBattle(getEnemyTemplate('golem', chapter, true));
+        if (enemy) enemy.hp = 1;
+      },
+      phase: () => phase,
+    });
     // Arranque del capitulo con la escena inicial
     syncHud();
     triggerStoryScene(0);

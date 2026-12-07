@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { debugHook } from '../game/debugHook';
 
 type LevelNumber = 1 | 2 | 3;
 type Outcome = 'win' | 'lose' | 'quit';
@@ -866,6 +867,15 @@ export async function playPlatformer(
     window.addEventListener('blur', resetInputs, { signal });
     document.addEventListener('visibilitychange', resetInputs, { signal });
 
+    debugHook('__apolisChapter', {
+      // Pruebas: deja al jugador encima de la meta para comprobar el final.
+      goal: () => {
+        const g = platforms.find((p) => p.kind === 'goal');
+        if (!g) return;
+        position.set(g.x, g.y + 0.5, g.piece[2] + g.piece[4] / 2 - 0.95);
+        velocity.set(0, 0, 0);
+      },
+    });
     return await new Promise<Report>((resolve, reject) => {
       function finish(result: Outcome): void {
         resolve({ result, coins, stars, time: clock });
@@ -919,6 +929,7 @@ export async function playPlatformer(
       });
     });
   } finally {
+    debugHook('__apolisChapter', null);
     if (ownsLoop) renderer.setAnimationLoop(null);
     const restoreFocus = overlay.contains(document.activeElement);
     listeners.abort();
