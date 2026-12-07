@@ -32,7 +32,7 @@ const PEER_OPTIONS = {
   },
 };
 // Mensajes de juego (monstruos, animales, cofres, hora) que reparte EntitySync.
-const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy']);
+const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy', 'pick', 'hunt']);
 // Estos se pueden perder sin problema: el siguiente los sustituye.
 const DROPPABLE = new Set(['pos', 'mobs', 'time']);
 const TEXT_RETRY = 'Se cortó la conexión. Probando otra vez…';
@@ -42,6 +42,8 @@ export interface Pose {
   y: number;
   z: number;
   yaw: number;
+  // Dragón mascota del jugador: x, y, z, giro, inclinación y 1 si lo monta.
+  d?: number[] | null;
 }
 
 export interface PositionMessage extends Pose {
@@ -175,9 +177,12 @@ function readPosition(message: Record<string, unknown>): PositionMessage | null 
   if (typeof id !== 'string' || id.length === 0 || id.length > 64 || typeof name !== 'string') return null;
   if (!isNumber(x) || !isNumber(y) || !isNumber(z) || !isNumber(yaw)) return null;
   if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 1024) return null;
+  const d = message.d;
+  const dragon = Array.isArray(d) && d.length === 6 && d.every((n) => isNumber(n) && Math.abs(n) < 1024)
+    ? d.slice() as number[] : null;
   return {
     t: 'pos', id, x, y, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)),
-    name: playerName(name), c: readColor(c),
+    name: playerName(name), c: readColor(c), d: dragon,
   };
 }
 

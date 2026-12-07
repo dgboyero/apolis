@@ -269,7 +269,7 @@ scene.add(remotePlayers.group);
 const netStatus = document.getElementById('net-status')!;
 const net = new Net(
   world,
-  () => (playing ? { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw } : null),
+  () => (playing ? { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, d: game?.dragon.syncPose() } : null),
   remotePlayers,
   (message) => (netStatus.textContent = message),
 );
@@ -428,10 +428,18 @@ let treasureHunt: import('./modes/TreasureHunt').TreasureHunt | null = null;
 async function startTreasureHunt(resume: boolean): Promise<void> {
   if (resume && !localStorage.getItem('apolis.treasureHunt')) return;
   const { TreasureHunt } = await import('./modes/TreasureHunt');
-  treasureHunt ??= new TreasureHunt(ctx, modeTickers);
+  treasureHunt ??= new TreasureHunt(ctx, modeTickers, net, remotePlayers);
   if (resume) treasureHunt.resume();
   else treasureHunt.start();
 }
+// Búsqueda del tesoro compartida en multijugador (v0.7).
+entitySync.onHunt = (message, from) => {
+  if (!playing || (!treasureHunt && message.a === 'sync')) return;
+  void import('./modes/TreasureHunt').then(({ TreasureHunt }) => {
+    treasureHunt ??= new TreasureHunt(ctx, modeTickers, net, remotePlayers);
+    treasureHunt.receive(message, from);
+  }).catch(() => {});
+};
 async function playChapter(choice: ChapterChoice): Promise<void> {
   if (inChapter || fighting || !game) return;
   if (choice.kind === 'treasure') return startTreasureHunt(false);

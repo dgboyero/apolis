@@ -49,6 +49,8 @@ export class EntitySync {
   private sendTimer = 0;
   private timeTimer = 0;
   private readonly pending: GameMessage[] = [];
+  // Mensajes de la búsqueda del tesoro compartida: los atiende main.ts (el modo se carga aparte).
+  onHunt: ((message: GameMessage, from: string) => void) | null = null;
 
   constructor(private readonly net: Net, private readonly players: RemotePlayers) {
     net.onGame = (message, from) => this.receive(message, from);
@@ -66,6 +68,7 @@ export class EntitySync {
       bestiary.onRemoteHit = (id, p) => this.net.sendGame({ t: 'hit', m: 1, id, p });
       animals.onRemoteFeed = (id) => this.net.sendGame({ t: 'feed', id });
       animals.onRemoteBuy = (k) => this.net.sendGame({ t: 'buy', k });
+      animals.onRemotePick = (id) => this.net.sendGame({ t: 'pick', id });
       chests.onLocalChange = (k, i, d) => this.net.sendGame({ t: 'chest', k, i, d });
     } else {
       // Los monstruos del anfitrión persiguen también a los invitados.
@@ -77,6 +80,8 @@ export class EntitySync {
     }
     const queued = this.pending.splice(0);
     for (const message of queued) this.receive(message, '');
+    // El invitado pregunta si ya hay una búsqueda del tesoro en marcha.
+    if (guest) this.net.sendGame({ t: 'hunt', a: 'sync' });
   }
 
   update(dt: number): void {
@@ -122,6 +127,10 @@ export class EntitySync {
   }
 
   private receive(message: GameMessage, from: string): void {
+    if (message.t === 'hunt') {
+      this.onHunt?.(message, from);
+      return;
+    }
     const parts = this.parts;
     if (!parts) {
       // Mensajes que llegan antes de pulsar Entrar: los de cofres y hora se guardan.
@@ -175,6 +184,16 @@ export class EntitySync {
       case 'feed':
         if (isNumber(message.id)) parts.animals.feedById(message.id);
         return;
+      case 'pick': {
+        if (!isNumber(message.id)) return;
+        const item = parts.animals.pickById(message.id);
+        // Lo recoge quien llegó primero: va a su mochila, en su móvil.
+        if (item && from) {
+          const text = item === 'egg' ? '¡Has recogido un huevo!' : '¡Has recogido leche!';
+          this.net.sendGame({ t: 'prize', items: [[item, 1]], text }, from);
+        }
+        return;
+      }
       case 'buy':
         if (message.k === 'chicken' || message.k === 'cow') parts.animals.addAnimal(message.k);
         return;
