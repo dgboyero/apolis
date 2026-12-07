@@ -16,6 +16,7 @@ import { SaveGame, SaveData } from './save/SaveGame';
 import { Lobby } from './net/Lobby';
 import { Net } from './net/Net';
 import { RemotePlayers } from './net/RemotePlayers';
+import { Flags, mountFlagButtons } from './net/Flags';
 import { loadSettings, mountSettings } from './game/Settings';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -106,6 +107,33 @@ const net = new Net(
   (message) => (netStatus.textContent = message),
 );
 
+// Banderas: una por jugador, se ven y se mueven en todos los móviles de la partida.
+const flags = new Flags();
+scene.add(flags.group);
+net.attachFlags(flags);
+const showGoButton = mountFlagButtons(
+  document.getElementById('tools')!,
+  () => {
+    if (!playing) return;
+    const placed = net.placeFlag(Math.floor(player.pos.x), Math.floor(player.pos.y), Math.floor(player.pos.z));
+    if (placed) netStatus.textContent = 'Has puesto tu bandera';
+  },
+  () => {
+    const flag = flags.get(net.myName);
+    if (!playing || !flag) return;
+    // Si alguien ha construido encima, se sube hasta el primer hueco libre.
+    let y = flag.y;
+    while (y < world.surfaceHeight(flag.x, flag.z) && (world.isSolid(flag.x, y, flag.z) || world.isSolid(flag.x, y + 1, flag.z))) y++;
+    player.pos.set(flag.x + 0.5, y, flag.z + 0.5);
+    player.vel.set(0, 0, 0);
+  },
+);
+flags.onChange = () => showGoButton(flags.get(net.myName) !== null);
+// Solo para pruebas automáticas con ?prueba en la dirección.
+if (new URLSearchParams(location.search).has('prueba')) {
+  Object.assign(window, { apolis: { world, player, net, flags, remotePlayers } });
+}
+
 input.onSelect = (i) => hotbar.select(i);
 input.onBreak = () => {
   if (!playing) return;
@@ -151,12 +179,17 @@ const collect = (): SaveData => ({
   seed: world.seed,
   world: world.data,
   player: { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, pitch: player.pitch },
-  extras: { time: dayNight.serialize(), farming: farming.serialize(), inventory: inventory.serialize() },
+  extras: {
+    time: dayNight.serialize(), farming: farming.serialize(), inventory: inventory.serialize(),
+    flags: flags.serialize(),
+  },
 });
 let stopAuto: () => void = () => {};
 const savedGame = saveGame.load(SAVE_SLOT).then((s) => {
-  if (!s) return false;
+  // Si ya estás en la partida de un amigo, tu guardado no pisa su mundo.
+  if (!s || net.isGuest) return false;
   world.loadData(s.world);
+  flags.deserialize(s.extras.flags);
   farming.deserialize(s.extras.farming);
   inventory.deserialize(s.extras.inventory);
   dayNight.deserialize(s.extras.time);
@@ -173,10 +206,13 @@ saveGame.mountNewWorldButton(async () => {
 
 const startEl = document.getElementById('start')!;
 new Lobby(startEl, net, async () => {
-  isGuest = net.seed !== world.seed;
+  isGuest = net.isGuest;
   const hadSave = await savedGame;
   if (isGuest || !hadSave) spawn();
   if (!isGuest) stopAuto = saveGame.startAutoSave(SAVE_SLOT, collect);
+  // El invitado no guarda ni puede borrar su propio mundo desde la partida del amigo.
+  else document.getElementById('new-world-btn')?.setAttribute('hidden', '');
+  flags.onChange?.();
   inventory.creative = settings.mode === 'creative';
   refreshCounts();
   startEl.hidden = true;
@@ -224,6 +260,7 @@ renderer.setAnimationLoop(() => {
   clockUi.update();
   cropMesh.update();
   remotePlayers.update(dt);
+  flags.update(performance.now() / 1000);
 
   camera.position.copy(player.eye());
   camera.lookAt(camera.position.clone().add(player.lookDir()));

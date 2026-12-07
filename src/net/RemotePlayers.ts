@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { PositionMessage } from './Net';
 
-const COLORS = [0x365fbb, 0xbc5c2a, 0x8651ad];
+// Colores de jugador: el 0 es siempre el anfitrión. Los reparte el anfitrión al entrar.
+export const PLAYER_COLORS = [0x2f6fd6, 0xe0712c, 0x8651ad, 0x2fa35a];
 
 interface Avatar {
   group: THREE.Group;
@@ -35,6 +36,11 @@ export class RemotePlayers {
       avatar.group.rotation.y = avatar.yaw;
     }
     if (avatar.name !== position.name) this.drawName(avatar, position.name);
+    const color = PLAYER_COLORS[position.c] ?? PLAYER_COLORS[0];
+    if (avatar.color !== color) {
+      avatar.color = color;
+      avatar.material.color.setHex(color);
+    }
   }
 
   update(dt: number): void {
@@ -62,8 +68,7 @@ export class RemotePlayers {
   }
 
   private create(position: PositionMessage): Avatar {
-    const used = new Set(Array.from(this.avatars.values(), (avatar) => avatar.color));
-    const color = COLORS.find((candidate) => !used.has(candidate)) ?? COLORS[0];
+    const color = PLAYER_COLORS[position.c] ?? PLAYER_COLORS[0];
     const material = new THREE.MeshLambertMaterial({ color });
     const target = new THREE.Vector3(position.x, position.y, position.z);
     const group = new THREE.Group();

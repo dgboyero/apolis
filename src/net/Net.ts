@@ -2,12 +2,26 @@ import { Peer, type DataConnection } from 'peerjs';
 import { BLOCKS, type Block } from '../world/blocks';
 import type { World } from '../world/World';
 import type { RemotePlayers } from './RemotePlayers';
+import { PLAYER_COLORS } from './RemotePlayers';
+import type { FlagData, Flags } from './Flags';
 
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
-const CHUNK_BYTES = 16 * 1024;
+// El mundo (unos 3 MB) viaja en trozos de 64 KB. PeerJS los parte a su vez en paquetes de 16 KB.
+const CHUNK_BYTES = 64 * 1024;
+// Control de flujo: no se manda otro trozo mientras haya más de esto esperando en el canal.
+const HIGH_WATER_BYTES = 1024 * 1024;
+const PEERJS_PACKET = 16_300;
+const FLOW_WAIT_MS = 25;
 const CONNECTION_TIMEOUT_MS = 20_000;
+// Si deja de llegar el mundo durante este tiempo, se reintenta.
+const STALL_TIMEOUT_MS = 15_000;
+const MAX_RETRIES = 2;
 const POSITION_INTERVAL_MS = 100;
 const MAX_POSITION_BACKLOG = 32 * 1024;
+const MAX_GUESTS = 2;
+
+const TEXT_TIMEOUT = 'El otro móvil no contesta. Mirad que los dos tengáis internet y probad otra vez';
+const TEXT_RETRY = 'Se cortó la conexión. Probando otra vez…';
 
 export interface Pose {
   x: number;
@@ -20,6 +34,7 @@ export interface PositionMessage extends Pose {
   t: 'pos';
   id: string;
   name: string;
+  c: number;
 }
 
 interface BlockMessage {
@@ -30,6 +45,12 @@ interface BlockMessage {
   b: Block;
 }
 
+interface WelcomeMessage {
+  t: 'welcome';
+  c: number;
+  size: number;
+}
+
 interface WorldMessage {
   t: 'world';
   seed: number;
@@ -37,7 +58,18 @@ interface WorldMessage {
   data: ArrayBuffer;
 }
 
-type Message = WorldMessage | BlockMessage | PositionMessage | { t: 'bye'; id: string };
+interface FlagMessage {
+  t: 'flag';
+  n: string;
+  c: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+type Message =
+  | WelcomeMessage | WorldMessage | BlockMessage | PositionMessage | FlagMessage
+  | { t: 'bye'; id: string };
 type Role = 'host' | 'guest';
 
 interface Snapshot {
@@ -49,8 +81,14 @@ interface Snapshot {
 interface Link {
   connection: DataConnection;
   active: boolean;
+  // El anfitrión está mandando el mundo: los cambios se guardan aquí hasta terminar.
+  sending: boolean;
+  queue: Message[];
   timer: number;
   snapshot: Snapshot | null;
+  size: number;
+  color: number;
+  name: string | null;
 }
 
 interface Pending {
@@ -61,11 +99,14 @@ interface Pending {
 interface Session {
   peer: Peer;
   role: Role;
+  hostId: string;
   name: string;
+  color: number;
   links: Map<string, Link>;
   pending: Pending | null;
   timer: number;
   positions: number;
+  retries: number;
 }
 
 class CodeInUse extends Error {}
@@ -96,21 +137,43 @@ function isNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+function isInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value);
+}
+
 function isBlock(value: unknown): value is Block {
-  return typeof value === 'number' && Number.isInteger(value) && BLOCKS[value as Block] !== undefined;
+  return isInt(value) && BLOCKS[value as Block] !== undefined;
+}
+
+export function readColor(value: unknown): number {
+  return isInt(value) && value >= 0 && value < PLAYER_COLORS.length ? value : 0;
 }
 
 function readPosition(message: Record<string, unknown>): PositionMessage | null {
-  const { id, x, y, z, yaw, name } = message;
+  const { id, x, y, z, yaw, name, c } = message;
   if (typeof id !== 'string' || id.length === 0 || id.length > 64 || typeof name !== 'string') return null;
   if (!isNumber(x) || !isNumber(y) || !isNumber(z) || !isNumber(yaw)) return null;
   if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 1024) return null;
-  return { t: 'pos', id, x, y, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)), name: playerName(name) };
+  return {
+    t: 'pos', id, x, y, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)),
+    name: playerName(name), c: readColor(c),
+  };
 }
 
+function backlog(connection: DataConnection): number {
+  const buffered = (connection as unknown as { bufferSize?: number }).bufferSize ?? 0;
+  return (connection.dataChannel?.bufferedAmount ?? 0) + buffered * PEERJS_PACKET;
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
 export class Net {
+  // Avisos de progreso para la pantalla de inicio: texto y porcentaje (null si no aplica).
+  onProgress: ((text: string, percent: number | null) => void) | null = null;
   private session: Session | null = null;
   private roomSeed: number;
+  private flags: Flags | null = null;
+  private name = 'Explorador';
 
   constructor(
     private readonly world: World,
@@ -128,6 +191,37 @@ export class Net {
 
   get seed(): number {
     return this.roomSeed;
+  }
+
+  // Verdadero mientras juegas en la partida de otro: entonces no se guarda nada.
+  get isGuest(): boolean {
+    return this.session?.role === 'guest';
+  }
+
+  get myName(): string {
+    return this.session?.name ?? this.name;
+  }
+
+  get myColor(): number {
+    return this.session?.color ?? 0;
+  }
+
+  setName(name: string): void {
+    this.name = playerName(name);
+  }
+
+  attachFlags(flags: Flags): void {
+    this.flags = flags;
+  }
+
+  // Pone (o mueve) la bandera propia y la comparte con los demás jugadores.
+  placeFlag(x: number, y: number, z: number): FlagData | null {
+    if (!this.flags || !this.world.inBounds(x, y, z)) return null;
+    const flag: FlagData = { name: this.myName, c: this.myColor, x, y, z };
+    this.flags.set(flag);
+    const session = this.session;
+    if (session && !session.pending) this.broadcast(session, { t: 'flag', n: flag.name, ...flag });
+    return flag;
   }
 
   async host(name: string): Promise<string> {
@@ -158,17 +252,16 @@ export class Net {
 
   private start(role: Role, code: string, name: string): Promise<void> {
     if (this.session) return Promise.reject(new Error('Ya tienes una partida abierta'));
+    this.setName(name);
     return new Promise<void>((resolve, reject) => {
       const id = `apolis-${code}`;
       const peer = role === 'host' ? new Peer(id) : new Peer();
       const session: Session = {
-        peer, role, name: playerName(name), links: new Map(),
-        pending: { resolve, reject }, timer: 0, positions: 0,
+        peer, role, hostId: id, name: this.name, color: 0, links: new Map(),
+        pending: { resolve, reject }, timer: 0, positions: 0, retries: 0,
       };
       this.session = session;
-      session.timer = window.setTimeout(() => {
-        this.stop(session, new Error('La conexión tardó demasiado'));
-      }, CONNECTION_TIMEOUT_MS);
+      this.arm(session, CONNECTION_TIMEOUT_MS);
 
       peer.on('open', () => {
         if (this.session !== session || !session.pending) return;
@@ -176,36 +269,88 @@ export class Net {
           this.ready(session);
           return;
         }
-        const connection = peer.connect(id, { reliable: true });
-        if (connection) this.attach(session, connection);
-        else this.stop(session, new Error('No se pudo abrir la partida'));
+        this.connectToHost(session);
       });
       peer.on('connection', (connection) => {
-        if (this.session !== session || role !== 'host' || session.links.has(connection.peer)) {
+        if (this.session !== session || role !== 'host') {
           connection.close();
-        } else if (session.links.size >= 2) {
-          this.rejectFullRoom(peer, connection);
-        } else {
-          this.attach(session, connection);
+          return;
         }
+        // Un invitado que reintenta llega con el mismo id: se cambia la conexión vieja por la nueva.
+        const old = session.links.get(connection.peer);
+        if (old) this.drop(session, old, true);
+        if (session.links.size >= MAX_GUESTS) this.rejectFullRoom(peer, connection);
+        else this.attach(session, connection);
       });
       peer.on('error', (error) => {
         if (this.session !== session || !session.pending) return;
         if (error.type === 'unavailable-id' && role === 'host') {
           this.stop(session, new CodeInUse('No se pudo reservar un código'));
         } else if (error.type === 'peer-unavailable') {
-          this.stop(session, new Error('No encontramos esa partida'));
+          this.stop(session, new Error('No encontramos esa partida. Mira bien las cuatro letras'));
+        } else if (error.type === 'network' || error.type === 'server-error') {
+          this.stop(session, new Error('No hay conexión a internet. Prueba otra vez en un momento'));
         } else {
           this.stop(session, new Error('No se pudo conectar a la partida'));
         }
       });
       peer.on('disconnected', () => {
         if (this.session !== session) return;
-        if (session.pending) this.stop(session, new Error('Se perdió la conexión'));
-        else if (role === 'host') this.notice('Por ahora no pueden entrar más jugadores');
+        if (session.pending) {
+          this.stop(session, new Error('Se perdió la conexión'));
+          return;
+        }
+        // Sin el servidor de códigos la partida sigue, pero no entra nadie nuevo: se reconecta.
+        if (role === 'host') {
+          window.setTimeout(() => {
+            if (this.session !== session || !peer.disconnected || peer.destroyed) return;
+            try {
+              peer.reconnect();
+            } catch {
+              this.notice('Por ahora no pueden entrar más jugadores');
+            }
+          }, 2000);
+        }
       });
       peer.on('close', () => this.stop(session, new Error('Se cerró la conexión de la partida')));
     });
+  }
+
+  private arm(session: Session, ms: number): void {
+    window.clearTimeout(session.timer);
+    session.timer = window.setTimeout(() => {
+      if (this.session !== session || !session.pending) return;
+      if (session.role === 'guest' && session.links.size > 0) this.retry(session);
+      else this.stop(session, new Error(TEXT_TIMEOUT));
+    }, ms);
+  }
+
+  private connectToHost(session: Session): void {
+    const connection = session.peer.connect(session.hostId, { reliable: true });
+    if (!connection) {
+      this.stop(session, new Error('No se pudo abrir la partida'));
+      return;
+    }
+    this.attach(session, connection);
+    this.onProgress?.('Conectando con la partida…', null);
+  }
+
+  // El invitado vuelve a pedir el mundo desde el principio si la conexión se corta.
+  private retry(session: Session): void {
+    if (session.retries >= MAX_RETRIES || session.peer.destroyed) {
+      this.stop(session, new Error(TEXT_TIMEOUT));
+      return;
+    }
+    session.retries++;
+    const old = Array.from(session.links.values());
+    session.links.clear();
+    for (const link of old) {
+      window.clearTimeout(link.timer);
+      link.connection.close();
+    }
+    this.onProgress?.(TEXT_RETRY, null);
+    this.arm(session, CONNECTION_TIMEOUT_MS);
+    this.connectToHost(session);
   }
 
   private rejectFullRoom(peer: Peer, connection: DataConnection): void {
@@ -217,8 +362,17 @@ export class Net {
     else connection.on('open', deny);
   }
 
+  private freeColor(session: Session): number {
+    const used = new Set([session.color, ...Array.from(session.links.values(), (link) => link.color)]);
+    for (let c = 0; c < PLAYER_COLORS.length; c++) if (!used.has(c)) return c;
+    return 0;
+  }
+
   private attach(session: Session, connection: DataConnection): void {
-    const link: Link = { connection, active: false, timer: 0, snapshot: null };
+    const link: Link = {
+      connection, active: false, sending: false, queue: [], timer: 0, snapshot: null,
+      size: 0, color: session.role === 'host' ? this.freeColor(session) : 0, name: null,
+    };
     session.links.set(connection.peer, link);
     connection.on('close', () => this.drop(session, link));
     connection.on('error', () => this.drop(session, link));
@@ -226,21 +380,34 @@ export class Net {
 
     if (session.role === 'host') {
       link.timer = window.setTimeout(() => this.drop(session, link), CONNECTION_TIMEOUT_MS);
-      const sendWorld = () => {
+      const begin = () => {
         if (this.session !== session || session.links.get(connection.peer) !== link) return;
         window.clearTimeout(link.timer);
-        const data = this.world.data;
-        for (let offset = 0; offset < data.length; offset += CHUNK_BYTES) {
-          this.send(connection, {
-            t: 'world', seed: this.roomSeed, offset,
-            data: data.slice(offset, offset + CHUNK_BYTES).buffer,
-          });
-        }
-        link.active = true;
+        void this.sendWorld(session, link);
       };
-      if (connection.open) sendWorld();
-      else connection.on('open', sendWorld);
+      if (connection.open) begin();
+      else connection.on('open', begin);
     }
+  }
+
+  // Manda el mundo con control de flujo. Los cambios que ocurren mientras tanto se encolan.
+  private async sendWorld(session: Session, link: Link): Promise<void> {
+    const { connection } = link;
+    const alive = () => this.session === session && session.links.get(connection.peer) === link && connection.open;
+    const data = this.world.data.slice();
+    const seed = this.roomSeed;
+    link.sending = true;
+    this.send(connection, { t: 'welcome', c: link.color, size: data.length });
+    for (let offset = 0; offset < data.length; offset += CHUNK_BYTES) {
+      while (alive() && backlog(connection) > HIGH_WATER_BYTES) await pause(FLOW_WAIT_MS);
+      if (!alive()) return;
+      this.send(connection, { t: 'world', seed, offset, data: data.slice(offset, offset + CHUNK_BYTES).buffer });
+    }
+    for (const flag of this.flags?.list() ?? []) this.send(connection, { t: 'flag', n: flag.name, ...flag });
+    for (const message of link.queue) this.send(connection, message);
+    link.queue = [];
+    link.sending = false;
+    link.active = true;
   }
 
   private receive(session: Session, link: Link, data: unknown): void {
@@ -259,14 +426,15 @@ export class Net {
       return;
     }
     if (!link.active) {
-      if (session.role === 'guest' && message.t === 'world') this.receiveWorld(session, link, message);
+      if (session.role !== 'guest') return;
+      if (message.t === 'welcome') this.receiveWelcome(session, link, message);
+      else if (message.t === 'world') this.receiveWorld(session, link, message);
       return;
     }
 
     if (message.t === 'block') {
       const { x, y, z, b } = message;
-      if (!isNumber(x) || !isNumber(y) || !isNumber(z) || !isBlock(b)) return;
-      if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) return;
+      if (!isInt(x) || !isInt(y) || !isInt(z) || !isBlock(b)) return;
       if (!this.world.inBounds(x, y, z)) return;
       if (this.world.get(x, y, z) !== b) this.world.set(x, y, z, b, true, 'remote');
       // El anfitrión confirma el orden también al jugador que hizo el cambio.
@@ -274,24 +442,55 @@ export class Net {
     } else if (message.t === 'pos') {
       const position = readPosition(message);
       if (!position || position.id === session.peer.id) return;
-      if (session.role === 'host' && position.id !== link.connection.peer) return;
+      if (session.role === 'host') {
+        if (position.id !== link.connection.peer) return;
+        // El color lo decide el anfitrión, no el invitado.
+        position.c = link.color;
+        link.name = position.name;
+      }
       this.players.receive(position);
       if (session.role === 'host') this.broadcast(session, position, position.id);
+    } else if (message.t === 'flag') {
+      const { n, x, y, z } = message;
+      if (typeof n !== 'string' || !isInt(x) || !isInt(y) || !isInt(z) || !this.world.inBounds(x, y, z)) return;
+      const name = playerName(n);
+      // Cada invitado solo puede mover su propia bandera.
+      if (session.role === 'host' && name !== link.name) return;
+      const c = session.role === 'host' ? link.color : readColor(message.c);
+      const flag: FlagData = { name, c, x, y, z };
+      this.flags?.set(flag);
+      if (session.role === 'host') this.broadcast(session, { t: 'flag', n: name, ...flag }, link.connection.peer);
     }
   }
 
+  private receiveWelcome(session: Session, link: Link, message: Record<string, unknown>): void {
+    if (message.size !== this.world.data.length) {
+      this.stop(session, new Error('Esa partida es de otra versión del juego. Actualizad los dos'));
+      return;
+    }
+    session.color = readColor(message.c);
+    link.size = message.size;
+    link.snapshot = null;
+    // Las banderas de tu mundo no valen en el de tu amigo: llegarán las suyas.
+    this.flags?.clear();
+    this.arm(session, STALL_TIMEOUT_MS);
+    this.onProgress?.('Recibiendo mundo 0 %', 0);
+  }
+
   private receiveWorld(session: Session, link: Link, message: Record<string, unknown>): void {
-    const { seed, offset, data } = message;
+    const { seed, offset } = message;
+    // PeerJS entrega un ArrayBuffer si el mensaje cabe en un paquete y un Uint8Array si lo tuvo que trocear.
+    const chunk = message.data instanceof ArrayBuffer ? new Uint8Array(message.data)
+      : message.data instanceof Uint8Array ? message.data : null;
     const size = this.world.data.length;
     const expected = link.snapshot?.offset ?? 0;
-    if (!isNumber(seed) || !Number.isSafeInteger(seed) || offset !== expected ||
-        !(data instanceof ArrayBuffer) || data.byteLength !== Math.min(CHUNK_BYTES, size - expected) ||
+    if (link.size !== size || !isNumber(seed) || !Number.isSafeInteger(seed) || offset !== expected ||
+        !chunk || chunk.byteLength !== Math.min(CHUNK_BYTES, size - expected) ||
         (link.snapshot !== null && link.snapshot.seed !== seed)) {
-      this.stop(session, new Error('No se pudo recibir el mundo'));
+      this.stop(session, new Error('No se pudo recibir el mundo. Probad otra vez'));
       return;
     }
 
-    const chunk = new Uint8Array(data);
     for (const block of chunk) {
       if (!isBlock(block)) {
         this.stop(session, new Error('No se pudo leer el mundo'));
@@ -303,6 +502,9 @@ export class Net {
     link.snapshot = snapshot;
     snapshot.data.set(chunk, expected);
     snapshot.offset += chunk.length;
+    this.arm(session, STALL_TIMEOUT_MS);
+    const percent = Math.floor((snapshot.offset / size) * 100);
+    this.onProgress?.(`Recibiendo mundo ${percent} %`, percent);
     if (snapshot.offset !== size) return;
 
     try {
@@ -325,24 +527,28 @@ export class Net {
     session.positions = window.setInterval(() => {
       if (this.session !== session) return;
       const pose = this.getPose();
-      if (pose) this.broadcast(session, { ...pose, t: 'pos', id: session.peer.id, name: session.name });
+      if (pose) {
+        this.broadcast(session, { ...pose, t: 'pos', id: session.peer.id, name: session.name, c: session.color });
+      }
     }, POSITION_INTERVAL_MS);
     pending.resolve();
   }
 
   private broadcast(session: Session, message: Message, except?: string): void {
     for (const [id, link] of session.links) {
-      if (link.active && id !== except) this.send(link.connection, message);
+      if (id === except) continue;
+      if (link.active) this.send(link.connection, message);
+      else if (link.sending && message.t !== 'pos') link.queue.push(message);
     }
   }
 
   private send(connection: DataConnection, message: Message): void {
     if (!connection.open) return;
-    if (message.t === 'pos' && connection.dataChannel.bufferedAmount > MAX_POSITION_BACKLOG) return;
-    connection.send(message);
+    if (message.t === 'pos' && backlog(connection) > MAX_POSITION_BACKLOG) return;
+    void connection.send(message);
   }
 
-  private drop(session: Session, link: Link): void {
+  private drop(session: Session, link: Link, quiet = false): void {
     const { connection, active, timer } = link;
     if (this.session !== session || session.links.get(connection.peer) !== link) return;
     session.links.delete(connection.peer);
@@ -350,9 +556,9 @@ export class Net {
     connection.close();
 
     if (session.role === 'guest') {
-      const text = session.pending ? 'No se pudo abrir la partida' : 'Se perdió la conexión con el anfitrión';
-      this.stop(session, new Error(text));
-    } else if (active) {
+      if (session.pending) this.retry(session);
+      else this.stop(session, new Error('Se perdió la conexión con el anfitrión'));
+    } else if (active && !quiet) {
       this.players.remove(connection.peer);
       this.broadcast(session, { t: 'bye', id: connection.peer });
       this.notice('Un jugador salió de la partida');
