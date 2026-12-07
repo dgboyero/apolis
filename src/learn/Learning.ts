@@ -36,6 +36,8 @@ export class Learning {
   private readonly signs = new THREE.Group();
   private signsFor = '';
   private playTime = 0;
+  // El tablón de retos va dentro del tablón de la aldea (pestaña de mates): sin botón propio.
+  boardInVillage = false;
   private nudged = false;
 
   constructor(private readonly ctx: GameContext, private readonly hooks: LearningHooks) {
@@ -89,7 +91,7 @@ export class Learning {
 
     // Tablón de retos en la aldea.
     const village = this.ctx.places.get('village');
-    this.boardBtn.hidden = !near(village, 6);
+    this.boardBtn.hidden = this.boardInVillage || !near(village, 6);
     this.boardBtn.textContent = (this.cooldown.board ?? 0) > 0 ? '📋 Tablón: vuelve en un rato' : '📋 Tablón de retos: +12 🪙';
     this.boardBtn.disabled = (this.cooldown.board ?? 0) > 0;
 
@@ -154,6 +156,20 @@ export class Learning {
         return `¡Candado abierto! Ganas ${this.give(20, 2)}.`;
       },
     });
+  }
+
+  // Para la pestaña de mates del tablón de la aldea.
+  boardLabel(): string {
+    return (this.cooldown.board ?? 0) > 0 ? '📋 Vuelve en un rato' : '🧮 Hacer los retos: +12 🪙';
+  }
+
+  boardReady(): boolean {
+    return (this.cooldown.board ?? 0) <= 0;
+  }
+
+  openBoardChallenge(): void {
+    if (this.pad.isOpen || !this.boardReady()) return;
+    this.openBoard();
   }
 
   private openBoard(): void {

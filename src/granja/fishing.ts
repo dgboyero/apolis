@@ -78,7 +78,8 @@ export class Fishing {
     }
     if ((this.checkTimer -= dt) > 0) return;
     this.checkTimer = 0.3;
-    const show = !blocked && this.ctx.inventory.count('fishing_rod') > 0 && !!this.findWater();
+    // Sale junto al agua aunque no tengas caña: así el niño descubre que se puede pescar.
+    const show = !blocked && !!this.findWater();
     this.castBtn.style.display = show ? 'block' : 'none';
   }
 
@@ -90,19 +91,41 @@ export class Fishing {
     const flat = new THREE.Vector3(dir.x, 0, dir.z);
     if (flat.lengthSq() < 0.01) return null;
     flat.normalize();
-    for (let d = 1.5; d <= 7; d += 0.5) {
-      const x = Math.floor(eye.x + flat.x * d), z = Math.floor(eye.z + flat.z * d);
+    const surface = (x: number, z: number): THREE.Vector3 | null => {
       for (let y = Math.floor(eye.y) + 1; y >= Math.floor(eye.y) - 6; y--) {
         const b = world.get(x, y, z);
         if (b === Block.Water && world.get(x, y + 1, z) === Block.Air) return new THREE.Vector3(x + 0.5, y + 0.9, z + 0.5);
         if (b !== Block.Air && b !== Block.Water) break;
       }
+      return null;
+    };
+    for (let d = 1.5; d <= 7; d += 0.5) {
+      const hit = surface(Math.floor(eye.x + flat.x * d), Math.floor(eye.z + flat.z * d));
+      if (hit) return hit;
     }
-    return null;
+    // Si no miras justo al agua pero la tienes al lado, también vale (la más cercana).
+    let best: THREE.Vector3 | null = null;
+    let bd = Infinity;
+    const px = Math.floor(player.pos.x), pz = Math.floor(player.pos.z);
+    for (let dx = -3; dx <= 3; dx++)
+      for (let dz = -3; dz <= 3; dz++) {
+        if (!dx && !dz) continue;
+        const hit = surface(px + dx, pz + dz);
+        const d = dx * dx + dz * dz;
+        if (hit && d < bd) {
+          bd = d;
+          best = hit;
+        }
+      }
+    return best;
   }
 
   private cast(): void {
     if (this.busy) return;
+    if (this.ctx.inventory.count('fishing_rod') <= 0) {
+      this.ctx.say('🎣 Necesitas una caña de pescar. Hazla con 3 palos en la mochila');
+      return;
+    }
     this.water = this.findWater();
     if (!this.water) return;
     this.state = 'waiting';

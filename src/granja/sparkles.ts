@@ -46,7 +46,7 @@ export class OreSparkles {
     geo.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
     geo.setDrawRange(0, 0);
     const mat = new THREE.PointsMaterial({
-      size: 0.24, map: starTexture(), vertexColors: true, transparent: true, depthWrite: false,
+      size: 0.45, map: starTexture(), vertexColors: true, transparent: true, depthWrite: false,
       blending: THREE.AdditiveBlending, sizeAttenuation: true, fog: false,
     });
     this.points = new THREE.Points(geo, mat);

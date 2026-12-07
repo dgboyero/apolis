@@ -263,6 +263,10 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
   g.granja = new Granja(ctx, { crops, farming, family: g.family, guest, play: (s) => audio.play(s),
     closeBackpack: () => { if (g.crafting.isOpen) g.crafting.toggleBackpack(); } }, guest ? null : extras.granja);
   placeHooks.add((x, y, z, b) => g.granja.onPlaced(x, y, z, b));
+  g.granja.fishing.onCatch = () => fun.event('fish');
+  // Un solo tablón en la aldea: encargos de la granja y retos de mates en dos pestañas.
+  learning.boardInVillage = true;
+  g.granja.village.mathBoard = { label: () => learning.boardLabel(), ready: () => learning.boardReady(), open: () => learning.openBoardChallenge() };
   applyArmor(ctx);
   inventory.onChange(() => applyArmor(ctx));
   // Multijugador: el anfitrión mueve monstruos y animales y guarda los cofres. El invitado ve copias.

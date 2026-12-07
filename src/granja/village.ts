@@ -80,12 +80,15 @@ export class VillageLife {
   private prized: Partial<Record<Friend, number>> = {};
   private nearFriend: Friend | null = null;
   private view: 'board' | 'gift' | 'geode' | null = null;
+  // Un solo tablón en la aldea con dos pestañas: encargos de la granja y retos de mates (src/learn/).
+  private boardTab: 'tasks' | 'maths' = 'tasks';
+  mathBoard: { label: () => string; ready: () => boolean; open: () => void } | null = null;
   private checkTimer = 0;
   delivered = 0;
 
   constructor(private readonly ctx: GameContext, private readonly family: Family, private readonly play: (s: 'coin' | 'gift' | 'levelup' | 'break') => void) {
     this.panel = new EconomyPanel(ctx.hud, 'apolis-village-life');
-    this.boardBtn = this.ctxButton('📋 Encargos', '#7c3aed', () => this.openBoard());
+    this.boardBtn = this.ctxButton('📋 Tablón de la aldea', '#7c3aed', () => this.openBoard());
     this.boardBtn.id = 'btn-board';
     this.giftBtn = this.ctxButton('🎁 Regalar', '#db2777', () => this.openGift());
     this.giftBtn.id = 'btn-gift';
@@ -176,7 +179,7 @@ export class VillageLife {
 
   private openBoard(): void {
     this.view = 'board';
-    this.panel.show('📋 Tablón de encargos');
+    this.panel.show('📋 Tablón de la aldea');
     this.render();
   }
 
@@ -203,8 +206,46 @@ export class VillageLife {
     else if (this.view === 'geode') this.renderGeode();
   }
 
-  private renderBoard(): void {
+  private boardTabs(section: HTMLElement): void {
+    if (!this.mathBoard) return;
+    const tabs = document.createElement('div');
+    tabs.className = 'board-tabs';
+    Object.assign(tabs.style, { display: 'flex', gap: '8px', marginBottom: '8px' });
+    for (const [id, label] of [['tasks', '📦 Encargos'], ['maths', '🧮 Retos de mates']] as const) {
+      const b = economyButton(label, () => {
+        this.boardTab = id;
+        this.render();
+      });
+      b.dataset.boardTab = id;
+      b.setAttribute('aria-pressed', String(this.boardTab === id));
+      tabs.append(b);
+    }
+    section.append(tabs);
+  }
+
+  private renderMaths(): void {
     const section = document.createElement('section');
+    this.boardTabs(section);
+    const m = this.mathBoard!;
+    section.append(paragraph('Los aldeanos necesitan ayuda con 3 cuentas. Si las haces, te pagan monedas y una gema.'));
+    const btn = economyButton(m.label(), () => {
+      this.panel.close();
+      this.view = null;
+      m.open();
+    });
+    btn.dataset.boardMaths = '';
+    btn.disabled = !m.ready();
+    section.append(btn);
+    this.panel.replaceContent(section);
+  }
+
+  private renderBoard(): void {
+    if (this.mathBoard && this.boardTab === 'maths') {
+      this.renderMaths();
+      return;
+    }
+    const section = document.createElement('section');
+    this.boardTabs(section);
     section.append(paragraph('Los vecinos necesitan cosas. ¡Ayúdales y te pagarán! Cada mañana hay encargos nuevos.'));
     this.board.forEach((index, slot) => {
       const row = document.createElement('div');
