@@ -90,6 +90,11 @@ export class RemotePlayers {
     return Array.from(this.avatars.values(), (avatar) => avatar.target);
   }
 
+  // Lista para el mapa: dónde está cada jugador remoto, con su nombre y color.
+  list(): Array<{ id: string; name: string; color: number; x: number; z: number }> {
+    return Array.from(this.avatars, ([id, a]) => ({ id, name: a.name, color: a.color, x: a.group.position.x, z: a.group.position.z }));
+  }
+
   remove(id: string): void {
     const avatar = this.avatars.get(id);
     if (!avatar) return;
