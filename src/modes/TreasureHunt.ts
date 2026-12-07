@@ -2,9 +2,15 @@ import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
 import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
+import type { GameMessage, Net } from '../net/Net';
+import type { RemotePlayers } from '../net/RemotePlayers';
 
 // Búsqueda del tesoro dentro del mundo: un cofre escondido, un mapa con una X y pistas
 // que aparecen al acercarse. Solo mira el mundo alrededor del cofre, nunca entero.
+// En multijugador la búsqueda es del anfitrión: el invitado recibe el mismo mapa y las mismas pistas
+// y el primero que llega al cofre gana. Mensajes 'hunt' (campo a):
+// sync y ask (invitado pide la búsqueda), start (anfitrión la reparte), found (invitado la ha encontrado),
+// win (has ganado tú), lost (otro jugador ha ganado, n es su nombre) y stop (el anfitrión la abandona).
 
 interface HuntSave {
   x: number;
@@ -22,11 +28,17 @@ const MAP_PX = 192;
 // Distancias a las que se desbloquea cada pista.
 const HINT_AT = [80, 45, 20];
 
+function checkHunt(raw: Partial<HuntSave> | null): HuntSave | null {
+  if (!raw || ![raw.x, raw.y, raw.z, raw.mx, raw.mz].every((n) => Number.isFinite(n)) || !Array.isArray(raw.hints)) return null;
+  if (![raw.x, raw.y, raw.z].every((n) => Number.isInteger(n))) return null;
+  const hints = raw.hints.filter((h): h is string => typeof h === 'string').slice(0, 3).map((h) => h.slice(0, 80));
+  if (hints.length !== 3) return null;
+  return { x: raw.x!, y: raw.y!, z: raw.z!, mx: raw.mx!, mz: raw.mz!, hints };
+}
+
 function readSave(): HuntSave | null {
   try {
-    const raw = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as Partial<HuntSave> | null;
-    if (!raw || ![raw.x, raw.y, raw.z, raw.mx, raw.mz].every((n) => Number.isFinite(n)) || !Array.isArray(raw.hints)) return null;
-    return raw as HuntSave;
+    return checkHunt(JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as Partial<HuntSave> | null);
   } catch {
     return null;
   }
@@ -71,8 +83,17 @@ export class TreasureHunt {
   private checkTimer = 0;
   private time = 0;
   private readonly marker = new THREE.Group();
+  // Multijugador: el invitado ya ha avisado de que lo ha encontrado y espera respuesta.
+  private claimed = false;
+  // El cofre lo ha roto este jugador (no otro por la red).
+  private brokenHere = false;
 
-  constructor(private readonly ctx: GameContext, tickers: Set<(dt: number) => void>) {
+  constructor(
+    private readonly ctx: GameContext,
+    tickers: Set<(dt: number) => void>,
+    private readonly net: Net | null = null,
+    private readonly players: RemotePlayers | null = null,
+  ) {
     this.panel = document.createElement('div');
     this.panel.className = 'hunt-panel';
     this.panel.hidden = true;
@@ -119,6 +140,62 @@ export class TreasureHunt {
     ctx.scene.add(this.marker);
 
     tickers.add((dt) => this.update(dt));
+    ctx.world.onChange((x, y, z, b, source) => {
+      const t = this.target;
+      if (t && source === 'local' && b !== Block.Chest && x === t.x && y === t.y && z === t.z) this.brokenHere = true;
+    });
+  }
+
+  private get shared(): boolean {
+    return !!this.net && (this.net.isHost || this.net.isGuest);
+  }
+
+  private send(message: Record<string, unknown>, to?: string): void {
+    this.net?.sendGame({ t: 'hunt', ...message }, to);
+  }
+
+  private startMessage(): Record<string, unknown> {
+    return { a: 'start', ...this.target! };
+  }
+
+  // Mensajes de la búsqueda compartida. from es quien lo manda (en el invitado, siempre el anfitrión).
+  receive(message: GameMessage, from: string): void {
+    const net = this.net;
+    if (!net) return;
+    if (net.isHost) {
+      if ((message.a === 'sync' || message.a === 'ask') && this.target) this.send(this.startMessage(), from);
+      else if (message.a === 'ask') this.start(this.players?.positionOf(from) ?? undefined);
+      else if (message.a === 'found' && this.target) this.otherWon(from);
+      return;
+    }
+    if (!net.isGuest) return;
+    if (message.a === 'start') {
+      const save = checkHunt(message as Partial<HuntSave>);
+      if (!save) return;
+      const same = this.target && this.target.x === save.x && this.target.y === save.y && this.target.z === save.z;
+      if (same) return;
+      this.begin(save);
+      this.toggleMap(true);
+      this.ctx.say('¡Busca el tesoro! Mira el mapa');
+    } else if (message.a === 'win' && this.target) {
+      this.win(true);
+    } else if (message.a === 'lost' && this.target) {
+      this.end();
+      this.ctx.say(`¡${typeof message.n === 'string' ? message.n.slice(0, 16) : 'Tu amigo'} ha encontrado el tesoro!`);
+    } else if (message.a === 'stop' && this.target) {
+      this.end();
+      this.ctx.say('Búsqueda terminada');
+    }
+  }
+
+  // Anfitrión: un invitado ha llegado primero al cofre.
+  private otherWon(from: string): void {
+    const t = this.target!;
+    if (this.ctx.world.get(t.x, t.y, t.z) === Block.Chest) this.ctx.world.set(t.x, t.y, t.z, Block.Air);
+    const name = this.players?.nameOf(from) ?? 'Tu amigo';
+    this.end();
+    for (const id of this.net!.guestIds) this.send(id === from ? { a: 'win' } : { a: 'lost', n: name }, id);
+    this.ctx.say(`¡${name} ha encontrado el tesoro!`);
   }
 
   get active(): boolean {
@@ -137,13 +214,20 @@ export class TreasureHunt {
     return true;
   }
 
-  start(): void {
+  // near: el anfitrión esconde el cofre cerca del invitado que lo pide.
+  start(near?: THREE.Vector3): void {
     if (this.target) {
       this.toggleMap(true);
       this.ctx.say('Ya estás buscando un tesoro');
       return;
     }
-    const spot = this.pickSpot();
+    if (this.net?.isGuest) {
+      this.send({ a: 'ask' });
+      this.ctx.say('Preparando el tesoro…');
+      return;
+    }
+    const from = near ?? this.ctx.player.pos;
+    const spot = this.pickSpot(from);
     if (!spot) {
       this.ctx.say('Aquí no hay sitio para esconder un tesoro');
       return;
@@ -156,7 +240,7 @@ export class TreasureHunt {
       x, y, z,
       mx: x + Math.cos(ang) * off,
       mz: z + Math.sin(ang) * off,
-      hints: this.makeHints(x, y, z),
+      hints: this.makeHints(x, y, z, from),
     };
     writeSave(save);
     this.begin(save);
@@ -167,8 +251,15 @@ export class TreasureHunt {
   abandon(): void {
     const t = this.target;
     if (!t) return;
+    // El invitado solo deja de buscar él: el cofre es del anfitrión.
+    if (this.net?.isGuest) {
+      this.end();
+      this.ctx.say('Búsqueda abandonada');
+      return;
+    }
     if (this.ctx.world.get(t.x, t.y, t.z) === Block.Chest) this.ctx.world.set(t.x, t.y, t.z, Block.Air);
     this.end();
+    if (this.net?.isHost) this.send({ a: 'stop' });
     this.ctx.say('Búsqueda abandonada');
   }
 
@@ -176,6 +267,10 @@ export class TreasureHunt {
     this.target = save;
     this.unlocked = 0;
     this.checkTimer = 0;
+    this.claimed = false;
+    this.brokenHere = false;
+    // El anfitrión reparte la búsqueda (también al reanudarla) a quien esté jugando.
+    if (this.net?.isHost) this.send(this.startMessage());
     this.drawTerrain();
     this.marker.position.set(save.x + 0.5, save.y + 1.6, save.z + 0.5);
     this.panel.hidden = false;
@@ -184,7 +279,8 @@ export class TreasureHunt {
 
   private end(): void {
     this.target = null;
-    writeSave(null);
+    // El invitado no guarda: así no borra la búsqueda de su propia partida.
+    if (!this.net?.isGuest) writeSave(null);
     this.panel.hidden = true;
     this.mapBox.hidden = true;
     this.marker.visible = false;
@@ -207,9 +303,15 @@ export class TreasureHunt {
     if ((this.checkTimer -= dt) > 0) return;
     this.checkTimer = 0.25;
     const p = this.ctx.player.pos;
-    const broken = this.ctx.world.get(t.x, t.y, t.z) !== Block.Chest;
+    // En multijugador solo cuenta si lo rompes tú: si lo rompe el otro, avisa él.
+    const broken = this.shared ? this.brokenHere : this.ctx.world.get(t.x, t.y, t.z) !== Block.Chest;
     const close = Math.hypot(p.x - (t.x + 0.5), p.z - (t.z + 0.5)) < 1.9 && Math.abs(p.y - (t.y + 0.5)) < 2.5;
-    if (broken || close) {
+    if ((broken || close) && this.net?.isGuest) {
+      if (!this.claimed) {
+        this.claimed = true;
+        this.send({ a: 'found' });
+      }
+    } else if (broken || close) {
       this.win(broken);
       return;
     }
@@ -243,7 +345,10 @@ export class TreasureHunt {
 
   private win(broken: boolean): void {
     const t = this.target!;
-    if (!broken) this.ctx.world.set(t.x, t.y, t.z, Block.Air);
+    const guest = !!this.net?.isGuest;
+    if (!broken && !guest && this.ctx.world.get(t.x, t.y, t.z) === Block.Chest) this.ctx.world.set(t.x, t.y, t.z, Block.Air);
+    if (this.net?.isHost) this.send({ a: 'lost', n: this.net.myName });
+    if (this.shared) this.ctx.say(`¡${this.net!.myName} ha encontrado el tesoro!`);
     const count = foundCount() + 1;
     try {
       localStorage.setItem(COUNT_KEY, String(count));
@@ -277,12 +382,12 @@ export class TreasureHunt {
   }
 
   // Elige un sitio en superficie a 40 a 120 bloques del jugador. Solo prueba unas decenas de puntos.
-  private pickSpot(): [number, number, number] | null {
-    const { world, player } = this.ctx;
+  private pickSpot(from: THREE.Vector3): [number, number, number] | null {
+    const { world } = this.ctx;
     for (let tries = 0; tries < 60; tries++) {
       const ang = Math.random() * Math.PI * 2;
       const r = 40 + Math.random() * 80;
-      const x = Math.floor(player.pos.x + Math.cos(ang) * r), z = Math.floor(player.pos.z + Math.sin(ang) * r);
+      const x = Math.floor(from.x + Math.cos(ang) * r), z = Math.floor(from.z + Math.sin(ang) * r);
       if (x < 8 || z < 8 || x >= SIZE_X - 8 || z >= SIZE_Z - 8) continue;
       const y = world.surfaceHeight(x, z);
       if (y <= WATER_LEVEL || y + 3 >= HEIGHT) continue;
@@ -300,8 +405,8 @@ export class TreasureHunt {
   }
 
   // Pistas según lo que hay cerca del cofre: agua, arena, árboles, altura y dirección.
-  private makeHints(x: number, y: number, z: number): string[] {
-    const { world, player } = this.ctx;
+  private makeHints(x: number, y: number, z: number, from: THREE.Vector3): string[] {
+    const { world } = this.ctx;
     let water = false, trees = false;
     for (let a = 0; a < 16; a++) {
       for (const r of [4, 8, 12]) {
@@ -319,9 +424,9 @@ export class TreasureHunt {
         : ground === Block.Sand ? 'Busca en la arena'
           : ground === Block.Snow ? 'Busca en la nieve'
             : y > WATER_LEVEL + 14 ? 'Busca en lo alto de una colina' : 'Busca en un prado';
-    const dx = x - player.pos.x, dz = z - player.pos.z;
+    const dx = x - from.x, dz = z - from.z;
     const way = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'al este' : 'al oeste') : (dz > 0 ? 'al sur' : 'al norte');
-    const height = y > player.pos.y + 4 ? 'Está más alto que tú' : y < player.pos.y - 4 ? 'Está más bajo que tú' : 'Está casi a tu altura';
+    const height = y > from.y + 4 ? 'Está más alto que tú' : y < from.y - 4 ? 'Está más bajo que tú' : 'Está casi a tu altura';
     return [place, `Está ${way}. ${height}`, 'Muy cerca. ¡Busca el brillo dorado!'];
   }
 

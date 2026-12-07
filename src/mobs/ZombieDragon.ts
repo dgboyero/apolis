@@ -11,10 +11,67 @@ const SPACE_COLOR = new THREE.Color(0x040614);
 
 type DragonState = 'hidden' | 'pet' | 'boss';
 
+// Modelo del dragón: lo usa el dragón propio y la copia que se ve del dragón de otro jugador.
+export interface DragonModel {
+  model: THREE.Group;
+  leftWing: THREE.Group;
+  rightWing: THREE.Group;
+}
+
+// Pose para mandar por red: x, y, z, giro, inclinación y 1 si lleva jinete.
+export type DragonPose = [number, number, number, number, number, number];
+
+export function flapWings(parts: DragonModel, flap: number): void {
+  const angle = 0.14 + Math.sin(flap) * 0.42;
+  parts.leftWing.rotation.z = -angle;
+  parts.rightWing.rotation.z = angle;
+}
+
+export function buildDragonModel(): DragonModel {
+  const model = new THREE.Group();
+  const leftWing = new THREE.Group();
+  const rightWing = new THREE.Group();
+  const scales = new THREE.MeshLambertMaterial({ color: 0x677e68 });
+  const belly = new THREE.MeshLambertMaterial({ color: 0x9ca892 });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x485f56 });
+  const membrane = new THREE.MeshLambertMaterial({ color: 0x89a58c });
+  const eyes = new THREE.MeshBasicMaterial({ color: 0xe7ff8f });
+
+  model.rotation.order = 'YXZ';
+  addCube(model, scales, 0, 0, 0, 2.05, 1.25, 2.8);
+  addCube(model, belly, 0, -0.52, -0.16, 1.45, 0.47, 2.23);
+  addCube(model, dark, 0, 0.67, 0.25, 0.9, 0.24, 1.08);
+  addCube(model, scales, 0, 0.26, -1.52, 1.05, 1.16, 0.95);
+  addCube(model, scales, 0, 0.48, -2.16, 1.63, 1.21, 1.3);
+  addCube(model, belly, 0, 0.14, -2.93, 1.42, 0.62, 0.75);
+
+  for (const side of [-1, 1]) {
+    addCube(model, eyes, side * 0.51, 0.68, -2.823, 0.29, 0.25, 0.04);
+    addCube(model, dark, side * 0.49, 1.16, -1.88, 0.24, 0.44, 0.27);
+    addCube(model, dark, side * 0.4, 0.38, -3.318, 0.13, 0.11, 0.04);
+    for (const z of [-0.82, 0.86]) {
+      addCube(model, scales, side * 0.8, -0.82, z, 0.54, 0.76, 0.55);
+      addCube(model, dark, side * 0.8, -1.24, z - 0.12, 0.58, 0.32, 0.82);
+    }
+
+    const wing = side < 0 ? leftWing : rightWing;
+    wing.position.set(side * 0.94, 0.35, -0.35);
+    addCube(wing, dark, side * 1.55, 0, -0.48, 3.1, 0.26, 0.32);
+    addCube(wing, membrane, side * 1.14, 0, 0.36, 2.2, 0.15, 1.5);
+    addCube(wing, membrane, side * 2.57, 0, 0.06, 1.24, 0.15, 0.98);
+    addCube(wing, dark, side * 3.13, 0, -0.36, 0.35, 0.23, 0.37);
+    model.add(wing);
+  }
+
+  addCube(model, scales, 0, 0.12, 1.8, 0.95, 0.79, 1.25);
+  addCube(model, scales, 0, 0.26, 2.65, 0.63, 0.56, 0.83);
+  addCube(model, dark, 0, 0.39, 3.22, 0.37, 0.35, 0.63);
+  return { model, leftWing, rightWing };
+}
+
 export class ZombieDragon {
-  private readonly model = new THREE.Group();
-  private readonly leftWing = new THREE.Group();
-  private readonly rightWing = new THREE.Group();
+  private readonly parts = buildDragonModel();
+  private readonly model = this.parts.model;
   private readonly button = document.createElement('button');
   private readonly buttonLabel = document.createElement('span');
   private readonly stars = this.createStars();
@@ -33,7 +90,7 @@ export class ZombieDragon {
   private bossHits = 0;
 
   constructor(private readonly ctx: GameContext) {
-    this.createModel();
+    this.model.visible = false;
     this.createButton();
     ctx.scene.add(this.model, this.stars);
   }
@@ -79,9 +136,7 @@ export class ZombieDragon {
     this.model.visible = this.state !== 'hidden';
     if (this.model.visible) {
       this.flap += dt * (this.mounted || this.state === 'boss' ? 6 : 3.4);
-      const angle = 0.14 + Math.sin(this.flap) * 0.42;
-      this.leftWing.rotation.z = -angle;
-      this.rightWing.rotation.z = angle;
+      flapWings(this.parts, this.flap);
     }
 
     this.refreshButton();
@@ -126,48 +181,16 @@ export class ZombieDragon {
     return { x, y, z };
   }
 
+  // Para el multijugador: dónde está tu dragón mascota (null si no tienes o es el jefe).
+  syncPose(): DragonPose | null {
+    if (this.state !== 'pet' || !this.model.visible) return null;
+    const { position, rotation } = this.model;
+    return [position.x, position.y, position.z, rotation.y, rotation.x, this.mounted ? 1 : 0];
+  }
+
   private get mounted(): boolean {
     const mount = this.ctx.mount;
     return !!mount?.active && mount.position === this.seat;
-  }
-
-  private createModel(): void {
-    const scales = new THREE.MeshLambertMaterial({ color: 0x677e68 });
-    const belly = new THREE.MeshLambertMaterial({ color: 0x9ca892 });
-    const dark = new THREE.MeshLambertMaterial({ color: 0x485f56 });
-    const membrane = new THREE.MeshLambertMaterial({ color: 0x89a58c });
-    const eyes = new THREE.MeshBasicMaterial({ color: 0xe7ff8f });
-
-    this.model.visible = false;
-    this.model.rotation.order = 'YXZ';
-    addCube(this.model, scales, 0, 0, 0, 2.05, 1.25, 2.8);
-    addCube(this.model, belly, 0, -0.52, -0.16, 1.45, 0.47, 2.23);
-    addCube(this.model, dark, 0, 0.67, 0.25, 0.9, 0.24, 1.08);
-    addCube(this.model, scales, 0, 0.26, -1.52, 1.05, 1.16, 0.95);
-    addCube(this.model, scales, 0, 0.48, -2.16, 1.63, 1.21, 1.3);
-    addCube(this.model, belly, 0, 0.14, -2.93, 1.42, 0.62, 0.75);
-
-    for (const side of [-1, 1]) {
-      addCube(this.model, eyes, side * 0.51, 0.68, -2.823, 0.29, 0.25, 0.04);
-      addCube(this.model, dark, side * 0.49, 1.16, -1.88, 0.24, 0.44, 0.27);
-      addCube(this.model, dark, side * 0.4, 0.38, -3.318, 0.13, 0.11, 0.04);
-      for (const z of [-0.82, 0.86]) {
-        addCube(this.model, scales, side * 0.8, -0.82, z, 0.54, 0.76, 0.55);
-        addCube(this.model, dark, side * 0.8, -1.24, z - 0.12, 0.58, 0.32, 0.82);
-      }
-
-      const wing = side < 0 ? this.leftWing : this.rightWing;
-      wing.position.set(side * 0.94, 0.35, -0.35);
-      addCube(wing, dark, side * 1.55, 0, -0.48, 3.1, 0.26, 0.32);
-      addCube(wing, membrane, side * 1.14, 0, 0.36, 2.2, 0.15, 1.5);
-      addCube(wing, membrane, side * 2.57, 0, 0.06, 1.24, 0.15, 0.98);
-      addCube(wing, dark, side * 3.13, 0, -0.36, 0.35, 0.23, 0.37);
-      this.model.add(wing);
-    }
-
-    addCube(this.model, scales, 0, 0.12, 1.8, 0.95, 0.79, 1.25);
-    addCube(this.model, scales, 0, 0.26, 2.65, 0.63, 0.56, 0.83);
-    addCube(this.model, dark, 0, 0.39, 3.22, 0.37, 0.35, 0.63);
   }
 
   private createButton(): void {

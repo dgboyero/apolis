@@ -29,6 +29,7 @@ interface AnimalEntity {
 }
 
 interface FloatingDrop {
+  id: number;
   item: FarmProduct;
   mesh: THREE.Group;
   x: number;
@@ -44,6 +45,11 @@ interface SerializedAnimals {
 }
 
 const CORRAL_HALF = 5;
+// En la sincronización, los huevos y la leche van como tipos 2 y 3 (las gallinas y vacas son 0 y 1).
+const KIND_EGG = 2;
+const KIND_MILK = 3;
+// El invitado esconde un huevo recogido mientras espera la respuesta del anfitrión.
+const PICK_WAIT = 3;
 const MAX_DROPS = 40;
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
 
@@ -135,6 +141,9 @@ export class Animals {
   readonly replica: boolean;
   onRemoteFeed: ((id: number) => void) | null = null;
   onRemoteBuy: ((kind: AnimalKind) => void) | null = null;
+  onRemotePick: ((id: number) => void) | null = null;
+  // Invitado: huevos ya pedidos al anfitrión, con el tiempo que queda para darlos por perdidos.
+  private readonly picked = new Map<number, number>();
 
   // replicaOrigin: el invitado recibe el sitio del corral del anfitrión (ya está construido en su mundo).
   constructor(private readonly ctx: GameContext, replicaOrigin?: unknown) {
@@ -184,6 +193,8 @@ export class Animals {
 
   // Cada mañana los animales dejan huevos o leche, el doble si comieron el día anterior.
   onNewDay(): void {
+    // En partida de otro, los huevos y la leche los pone el anfitrión.
+    if (this.replica) return;
     for (const animal of this.animals) {
       const amount = animal.fed ? 2 : 1;
       animal.fed = false;
@@ -201,15 +212,32 @@ export class Animals {
 
   // Anfitrión: animales para mandar a los demás (state 1 si ha comido).
   syncList(): SyncEntity[] {
-    return this.animals.map((a) => ({
+    const list: SyncEntity[] = this.animals.map((a) => ({
       id: a.id, kind: a.kind === 'chicken' ? 0 : 1, x: a.x, y: this.origin.y, z: a.z, rot: a.yaw, state: a.fed ? 1 : 0,
     }));
+    // También los huevos y la leche: así nadie recoge uno que ya no está.
+    for (const d of this.drops) {
+      list.push({ id: d.id, kind: d.item === 'egg' ? KIND_EGG : KIND_MILK, x: d.x, y: this.origin.y, z: d.z, rot: 0, state: 0 });
+    }
+    return list;
   }
 
   // Invitado: crea, mueve o quita copias según lo que manda el anfitrión.
   applySync(list: readonly SyncEntity[]): void {
     const seen = new Set<number>();
+    const seenDrops = new Set<number>();
     for (const entry of list) {
+      if (entry.kind === KIND_EGG || entry.kind === KIND_MILK) {
+        const item: FarmProduct = entry.kind === KIND_EGG ? 'egg' : 'milk';
+        if (this.picked.has(entry.id)) continue;
+        seenDrops.add(entry.id);
+        const drop = this.drops.find((d) => d.id === entry.id);
+        if (!drop || drop.item !== item) {
+          if (drop) this.removeDrop(drop);
+          this.spawnDrop(item, entry.x, entry.z, entry.id);
+        }
+        continue;
+      }
       const kind: AnimalKind = entry.kind === 1 ? 'cow' : 'chicken';
       seen.add(entry.id);
       let animal = this.animals.find((a) => a.id === entry.id);
@@ -229,6 +257,20 @@ export class Animals {
       animal.fedMark.visible = animal.fed;
     }
     for (const animal of this.animals.slice()) if (!seen.has(animal.id)) this.removeAnimal(animal);
+    for (const drop of this.drops.slice()) if (!seenDrops.has(drop.id)) this.removeDrop(drop);
+  }
+
+  // Anfitrión: otro jugador ha recogido un huevo o leche. Devuelve qué era o null si ya no estaba.
+  pickById(id: number): FarmProduct | null {
+    const drop = this.drops.find((d) => d.id === id);
+    if (!drop) return null;
+    this.removeDrop(drop);
+    return drop.item;
+  }
+
+  private removeDrop(drop: FloatingDrop): void {
+    this.group.remove(drop.mesh);
+    this.drops.splice(this.drops.indexOf(drop), 1);
   }
 
   // Anfitrión: otro jugador da de comer a un animal (el trigo ya lo ha gastado él).
@@ -304,11 +346,21 @@ export class Animals {
       const dy = playerPos.y + 0.8 - drop.baseY;
       const dz = playerPos.z - drop.z;
       if (dx * dx + dy * dy + dz * dz < 4) {
-        this.ctx.inventory.add(drop.item, 1);
         this.group.remove(drop.mesh);
         this.drops.splice(i, 1);
-        this.ctx.say(drop.item === 'egg' ? '¡Has recogido un huevo!' : '¡Has recogido leche!');
+        if (this.replica) {
+          // Se pide al anfitrión: si nadie lo cogió antes, te lo manda a tu mochila.
+          this.picked.set(drop.id, PICK_WAIT);
+          this.onRemotePick?.(drop.id);
+        } else {
+          this.ctx.inventory.add(drop.item, 1);
+          this.ctx.say(drop.item === 'egg' ? '¡Has recogido un huevo!' : '¡Has recogido leche!');
+        }
       }
+    }
+    for (const [id, left] of this.picked) {
+      if (left - dt <= 0) this.picked.delete(id);
+      else this.picked.set(id, left - dt);
     }
 
     this.updateFeedButton();
@@ -424,12 +476,12 @@ export class Animals {
     }
   }
 
-  private spawnDrop(item: FarmProduct, x: number, z: number): void {
+  private spawnDrop(item: FarmProduct, x: number, z: number, id = this.nextId++): void {
     const mesh = buildDropMesh(item);
     const baseY = this.origin.y + 0.45;
     mesh.position.set(x, baseY, z);
     this.group.add(mesh);
-    this.drops.push({ item, mesh, x, baseY, z, phase: Math.random() * Math.PI * 2 });
+    this.drops.push({ id, item, mesh, x, baseY, z, phase: Math.random() * Math.PI * 2 });
   }
 
   private randomSpot(): { x: number; z: number } {

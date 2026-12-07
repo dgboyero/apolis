@@ -1,5 +1,16 @@
 import * as THREE from 'three';
 import type { PositionMessage } from './Net';
+import { buildDragonModel, flapWings, type DragonModel } from '../mobs/ZombieDragon';
+
+// Copia del dragón mascota de otro jugador: se mueve suave hacia la última pose recibida.
+interface RemoteDragon {
+  parts: DragonModel;
+  target: THREE.Vector3;
+  yaw: number;
+  pitch: number;
+  ridden: boolean;
+  flap: number;
+}
 
 // Colores de jugador: el 0 es siempre el anfitrión. Los reparte el anfitrión al entrar.
 export const PLAYER_COLORS = [0x2f6fd6, 0xe0712c, 0x8651ad, 0x2fa35a];
@@ -14,6 +25,7 @@ interface Avatar {
   yaw: number;
   name: string;
   color: number;
+  dragon: RemoteDragon | null;
 }
 
 export class RemotePlayers {
@@ -36,6 +48,7 @@ export class RemotePlayers {
       avatar.group.rotation.y = avatar.yaw;
     }
     if (avatar.name !== position.name) this.drawName(avatar, position.name);
+    this.receiveDragon(avatar, position.d ?? null);
     const color = PLAYER_COLORS[position.c] ?? PLAYER_COLORS[0];
     if (avatar.color !== color) {
       avatar.color = color;
@@ -50,7 +63,22 @@ export class RemotePlayers {
       const rotation = avatar.group.rotation;
       const delta = avatar.yaw - rotation.y;
       rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * weight;
+      const dragon = avatar.dragon;
+      if (dragon) {
+        const model = dragon.parts.model;
+        model.position.lerp(dragon.target, weight);
+        const turn = dragon.yaw - model.rotation.y;
+        model.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * weight;
+        model.rotation.x += (dragon.pitch - model.rotation.x) * weight;
+        dragon.flap += dt * (dragon.ridden ? 6 : 3.4);
+        flapWings(dragon.parts, dragon.flap);
+      }
     }
+  }
+
+  // Nombre de un jugador remoto (para avisos como quién ha encontrado el tesoro).
+  nameOf(id: string): string | null {
+    return this.avatars.get(id)?.name || null;
   }
 
   // Dónde está cada jugador remoto (último dato recibido).
@@ -70,6 +98,7 @@ export class RemotePlayers {
     avatar.material.dispose();
     avatar.label.material.dispose();
     avatar.texture.dispose();
+    this.removeDragon(avatar);
   }
 
   clear(): void {
@@ -109,7 +138,42 @@ export class RemotePlayers {
     label.scale.set(2, 0.5, 1);
     group.add(label);
     this.group.add(group);
-    return { group, material, color, label, texture, context, target, yaw: position.yaw, name: '' };
+    return { group, material, color, label, texture, context, target, yaw: position.yaw, name: '', dragon: null };
+  }
+
+  private receiveDragon(avatar: Avatar, pose: number[] | null): void {
+    if (!pose) {
+      this.removeDragon(avatar);
+      return;
+    }
+    const [x, y, z, yaw, pitch, ridden] = pose;
+    let dragon = avatar.dragon;
+    if (!dragon) {
+      const parts = buildDragonModel();
+      parts.model.position.set(x, y, z);
+      parts.model.rotation.set(pitch, yaw, 0);
+      dragon = { parts, target: new THREE.Vector3(), yaw, pitch, ridden: false, flap: 0 };
+      avatar.dragon = dragon;
+      this.group.add(parts.model);
+    }
+    dragon.target.set(x, y, z);
+    dragon.yaw = yaw;
+    dragon.pitch = THREE.MathUtils.clamp(pitch, -0.5, 0.5);
+    dragon.ridden = ridden === 1;
+    if (dragon.parts.model.position.distanceToSquared(dragon.target) > 100) dragon.parts.model.position.copy(dragon.target);
+  }
+
+  private removeDragon(avatar: Avatar): void {
+    const dragon = avatar.dragon;
+    if (!dragon) return;
+    avatar.dragon = null;
+    this.group.remove(dragon.parts.model);
+    // La geometría del cubo es compartida: solo se liberan los materiales.
+    const materials = new Set<THREE.Material>();
+    dragon.parts.model.traverse((node) => {
+      if (node instanceof THREE.Mesh) materials.add(node.material as THREE.Material);
+    });
+    materials.forEach((material) => material.dispose());
   }
 
   private drawName(avatar: Avatar, name: string): void {
