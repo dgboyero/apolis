@@ -72,6 +72,19 @@ export enum Block {
   PortalSky,
   PortalSweet,
   PortalShadow,
+  // Mi barrio (zona de región): calles, fachadas, tejados, pistas y su portal (siempre al final).
+  Asphalt,
+  Sidewalk,
+  BikeLane,
+  Brick,
+  Plaster,
+  RoofTile,
+  RoofSlate,
+  Court,
+  Metal,
+  SignBlue,
+  PortalHome,
+  Field,
 }
 
 export interface BlockInfo {
@@ -151,6 +164,18 @@ export const BLOCKS: Record<Block, BlockInfo> = {
   [Block.PortalSky]: { name: 'Portal del cielo', color: 0xfff59d, solid: false, transparent: true },
   [Block.PortalSweet]: { name: 'Portal dulce', color: 0xff8fc7, solid: false, transparent: true },
   [Block.PortalShadow]: { name: 'Portal sombrío', color: 0x8e44ad, solid: false, transparent: true },
+  [Block.Asphalt]: { name: 'Asfalto', color: 0x45484e, solid: true, placeable: true },
+  [Block.Sidewalk]: { name: 'Acera', color: 0xbdb7ab, solid: true, placeable: true },
+  [Block.BikeLane]: { name: 'Carril bici', color: 0xb04a3c, solid: true, placeable: true },
+  [Block.Brick]: { name: 'Ladrillo', color: 0xb5653f, solid: true, placeable: true },
+  [Block.Plaster]: { name: 'Fachada blanca', color: 0xebe2cf, solid: true, placeable: true },
+  [Block.RoofTile]: { name: 'Teja', color: 0xa8452c, solid: true, placeable: true },
+  [Block.RoofSlate]: { name: 'Tejado gris', color: 0x6d7076, solid: true, placeable: true },
+  [Block.Court]: { name: 'Pista', color: 0x2f7d6d, solid: true, placeable: true },
+  [Block.Metal]: { name: 'Metal', color: 0x8f969e, solid: true, placeable: true },
+  [Block.SignBlue]: { name: 'Señal', color: 0x2e6fd8, solid: true, placeable: true },
+  [Block.PortalHome]: { name: 'Portal del barrio', color: 0x3fd47a, solid: false, transparent: true },
+  [Block.Field]: { name: 'Campo', color: 0xc2aa5c, solid: true, placeable: true },
 };
 
 export const PLACEABLE: Block[] = (Object.keys(BLOCKS) as unknown as Block[])

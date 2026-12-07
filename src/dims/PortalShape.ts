@@ -31,6 +31,8 @@ export const PORTAL = {
 } as const;
 
 export function dimName(dim: Dim): string {
+  if (dim === Dim.Home) return 'Mi barrio';
+  if (dim === Dim.Park) return 'El parque';
   return dim === Dim.Main ? 'Mundo principal' : PORTAL[dim].name;
 }
 

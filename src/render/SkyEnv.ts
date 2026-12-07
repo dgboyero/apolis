@@ -21,7 +21,8 @@ interface DimPreset {
   lowClouds: boolean;
 }
 
-const PRESETS: Record<Dim, DimPreset> = {
+// Las zonas de región (Mi barrio) usan el cielo del mundo principal.
+const PRESETS: Record<Exclude<Dim, Dim.Home | Dim.Park>, DimPreset> = {
   [Dim.Main]: {
     top: new THREE.Color(0x3b8eea),
     horizon: new THREE.Color(0xa9e0ff),
@@ -304,7 +305,7 @@ export class SkyEnv {
   // Aplica colores, sol o luna, niebla y partículas según dimensión y momento del día (0 noche, 1 día).
   apply(dim: Dim, dayFactor: number): void {
     this.activeDim = dim;
-    const p = PRESETS[dim] ?? PRESETS[Dim.Main];
+    const p = (PRESETS as Partial<Record<Dim, DimPreset>>)[dim] ?? PRESETS[Dim.Main];
     const df = Math.max(0, Math.min(1, dayFactor));
 
     if (dim === Dim.Main) {
@@ -358,7 +359,7 @@ export class SkyEnv {
   // En móviles de gama baja quita las partículas para proteger los FPS.
   setQuality(low: boolean): void {
     this.lowQuality = low;
-    const p = PRESETS[this.activeDim] ?? PRESETS[Dim.Main];
+    const p = (PRESETS as Partial<Record<Dim, DimPreset>>)[this.activeDim] ?? PRESETS[Dim.Main];
     this.particles.visible = p.particles && !low;
   }
 

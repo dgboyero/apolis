@@ -16,7 +16,18 @@ export enum Dim {
   Sky = 3,
   Sweet = 4,
   Shadow = 5,
+  // Zonas privadas de la familia (paquete de región, solo con cuenta permitida). Sin paquete miden cero.
+  Home = 6,
+  Park = 7,
 }
+
+// Límites de las zonas de región: los pone el cargador al recibir el paquete (vacíos si no hay).
+const regionBounds = new Map<Dim, DimBounds>();
+export function setRegionBounds(d: Dim, b: DimBounds | null): void {
+  if (b) regionBounds.set(d, b);
+  else regionBounds.delete(d);
+}
+export const isRegionDim = (d: Dim): boolean => d === Dim.Home || d === Dim.Park;
 
 export interface DimBounds {
   dim: Dim;
@@ -33,6 +44,7 @@ export const MAIN_BOUNDS: DimBounds = { dim: Dim.Main, x0: -384, x1: 640, z0: -3
 export const DIM_SPACING = 8192;
 export function dimBounds(d: Dim): DimBounds {
   if (d === Dim.Main) return MAIN_BOUNDS;
+  if (isRegionDim(d)) return regionBounds.get(d) ?? { dim: d, x0: d * DIM_SPACING, x1: d * DIM_SPACING, z0: 0, z1: 0 };
   const cx = d * DIM_SPACING;
   return { dim: d, x0: cx - 256, x1: cx + 256, z0: -256, z1: 256 };
 }
@@ -43,7 +55,7 @@ export function dimCenter(d: Dim): { x: number; z: number } {
 }
 export function dimAt(x: number): Dim {
   const d = Math.round(x / DIM_SPACING);
-  return d >= 1 && d <= 5 ? (d as Dim) : Dim.Main;
+  return d >= 1 && d <= 7 ? (d as Dim) : Dim.Main;
 }
 export function inDimBounds(x: number, z: number): boolean {
   const b = dimBounds(dimAt(x));

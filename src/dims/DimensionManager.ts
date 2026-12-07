@@ -3,7 +3,7 @@ import type { GameContext } from '../game/GameContext';
 import { Block } from '../world/blocks';
 import { CHUNK, Dim, WORLD_HEIGHT, dimAt, dimBounds, dimCenter, inDimBounds } from '../world/gen/ChunkGen';
 import { Portals, type PortalContact } from './Portals';
-import { dimName, portalCenter, type Point } from './PortalShape';
+import { dimName, portalCenter, type Point, type PortalDim } from './PortalShape';
 import type { WorldDimensions } from './WorldDimensions';
 
 export { dimName };
@@ -36,6 +36,11 @@ const ENV: Record<Dim, DimensionEnv> = {
     groundColor: 0xc58b92, ambient: 1, sunColor: 0xffe6bc, sun: 0.85, clouds: true },
   [Dim.Shadow]: { sky: 0x29233f, fogColor: 0x3e3454, fogNear: 8, fogFar: 36, ambientColor: 0xc7b5ee,
     groundColor: 0x766585, ambient: 1.1, sunColor: 0xe0c2ff, sun: 0.42, clouds: false },
+  // Zonas de región: mismo cielo, día y noche que el mundo principal.
+  [Dim.Home]: { sky: 0x7ec8e3, fogColor: 0x7ec8e3, fogNear: 40, fogFar: 110, ambientColor: 0xffffff,
+    groundColor: 0x556644, ambient: 0.9, sunColor: 0xffffff, sun: 0.8, clouds: true },
+  [Dim.Park]: { sky: 0x7ec8e3, fogColor: 0x7ec8e3, fogNear: 40, fogFar: 110, ambientColor: 0xffffff,
+    groundColor: 0x556644, ambient: 0.9, sunColor: 0xffffff, sun: 0.8, clouds: true },
 };
 
 export function envFor(dim: Dim): Readonly<DimensionEnv> {
@@ -64,7 +69,7 @@ export class DimensionAtmosphere {
 
   set(dim: Dim, env: Readonly<DimensionEnv>): void {
     this.restore();
-    this.env = dim === Dim.Main ? null : env;
+    this.env = dim === Dim.Main || dim === Dim.Home || dim === Dim.Park ? null : env;
     this.clouds.visible = env.clouds;
     this.sky.setHex(env.sky);
     this.fog.color.setHex(env.fogColor);
@@ -258,7 +263,7 @@ export class DimensionManager {
       const mainCenter = dimCenter(Dim.Main);
       const target = dest === Dim.Main
         ? returnPoint ?? { x: mainCenter.x + 0.5, z: mainCenter.z + 0.5, y: 0 }
-        : this.deps.worlds().arrival(dest);
+        : this.deps.worlds().arrival(dest as PortalDim);
       await this.warm(target);
       if (origin && isMainPoint(origin)) this.remember(scope, origin);
       this.move(dest === Dim.Main ? this.safeReturn(returnPoint) : target);

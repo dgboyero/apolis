@@ -53,6 +53,7 @@ import { Tutorial, tutorialDone } from './ui/Tutorial';
 import { DailyReward } from './ui/DailyReward';
 import { addContextButton } from './ui/ContextActions';
 import { mountOnline } from './online/OnlineUi';
+import { Barrio } from './barrio/Barrio';
 import { MapView } from './ui/MapView';
 import { Granja, minesPickaxe } from './granja/Granja';
 import { Learning } from './learn/Learning';
@@ -327,6 +328,8 @@ const dimensions = new DimensionManager(ctx, { worlds: () => currentGens(gameSee
 const atmosphere = new DimensionAtmosphere(scene, hemi, sun, clouds.mesh);
 // Enganches para minijuegos: entrar en castillos, pirámides, templos, barcos, mazmorras y dimensiones (docs/MUNDOS.md).
 const worldHooks = new WorldHooks(() => currentGens(gameSeed));
+// Mi barrio: zona real privada, solo con cuenta permitida (paquete en Firestore, nada en el repositorio).
+const barrio = new Barrio(ctx);
 dimensions.onChange((_d, env) => atmosphere.set(_d, env));
 net.getMeta = () => (game ? {
   structures: game.structures, seasonal: game.seasonal?.serialize(), portals: game.chapters.serialize(),
@@ -800,6 +803,7 @@ const online = mountOnline(startEl, lobby, SAVE_SLOT, {
 });
 void online.ready.then((svc) => {
   if (svc) net.peerFactory = (id) => svc.makePeer(id, net.defaultPeerFactory);
+  barrio.attach(svc);
 });
 // Mundo de la familia (v0.8.5, src/familia/): con la cuenta se entra solo en el mundo compartido. Y Ajustes.
 const familia = mountFamilia({
@@ -889,6 +893,7 @@ function frame(): void {
   }
   if (active) worldHooks.update(dt, player.pos);
   dimensions.update(dt, playing && !!g && !fighting, active && !panelOpen() && !isCapturing(ctx) && !ctx.mount?.active && !g?.chapters.isMenuOpen);
+  barrio.update(dt, active, active && !panelOpen() && !isCapturing(ctx) && !g?.chapters.isMenuOpen);
   // v0.9: trozos cargados solo alrededor de los jugadores, generación con presupuesto por frame.
   const now = performance.now();
   const points = [player.pos, ...remotePlayers.list()];
@@ -925,7 +930,7 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun,
+  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, barrio, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun,
     map: () => mapView,
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }

@@ -1,10 +1,11 @@
 import { Block } from '../world/blocks';
 import { mulberry32 } from '../world/noise';
 import {
-  Biome, CHUNK, Dim, SEA_LEVEL, WORLD_HEIGHT, chunkIndex, dimCenter,
+  Biome, CHUNK, Dim, SEA_LEVEL, WORLD_HEIGHT, chunkIndex, dimCenter, isRegionDim,
   type ChunkGen, type ColumnSample, type Placement, type StructureSource,
 } from '../world/gen/ChunkGen';
 import { FireGen, IceGen, ShadowGen, SkyGen, SweetGen } from '../world/gen/Dimensions';
+import { regionProxy } from '../world/gen/RegionGen';
 import {
   PORTAL, PORTAL_DIMS, portalCenter, stampPortal,
   type BlockWriter, type DimensionPlace, type Point, type PortalDim, type PortalFrame,
@@ -160,11 +161,13 @@ export class WorldDimensions {
   }
 
   gens(dim: Dim): ChunkGen {
-    return dim === Dim.Main ? this.main : this.others[dim];
+    if (isRegionDim(dim)) return regionProxy(dim);
+    return dim === Dim.Main ? this.main : this.others[dim as PortalDim];
   }
 
   places(dim: Dim): DimensionPlace[] {
-    return dim === Dim.Main ? this.fixed.places() : this.others[dim].places();
+    if (isRegionDim(dim)) return [];
+    return dim === Dim.Main ? this.fixed.places() : this.others[dim as PortalDim].places();
   }
 
   arrival(dim: PortalDim): Point {

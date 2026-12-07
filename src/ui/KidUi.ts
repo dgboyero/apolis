@@ -59,6 +59,7 @@ export function mountKidUi(hooks: KidUiHooks): void {
       menu.close();
       void document.documentElement.requestFullscreen?.().catch(() => {});
     });
+    row('📜', 'Créditos', () => { menu.close(); showCredits(); });
     const nw = document.getElementById('new-world-btn');
     if (nw && !hooks.isGuest() && !nw.hasAttribute('hidden')) {
       // El botón original ya pide confirmación antes de borrar.
@@ -93,6 +94,28 @@ export function mountKidUi(hooks: KidUiHooks): void {
     helpDialog.showModal();
   };
   help.addEventListener('click', (e) => { e.stopPropagation(); showHelp(); });
+  // Créditos: datos de mapas y relieve que usa Mi barrio (licencias que piden citar la fuente).
+  const showCredits = () => {
+    helpDialog.replaceChildren();
+    const head = document.createElement('div');
+    head.className = 'kid-head';
+    head.innerHTML = '<b>📜 Créditos</b>';
+    head.appendChild(closeButton(() => helpDialog.close()));
+    const body = document.createElement('div');
+    body.className = 'kid-help-body';
+    body.innerHTML = [
+      'Apolis, un juego hecho en familia.',
+      'Mapas de Mi barrio: © colaboradores de OpenStreetMap (licencia ODbL, openstreetmap.org/copyright).',
+      'Relieve: EU-DEM de Copernicus, con financiación de la Unión Europea.',
+    ].map((l) => `<p>${l}</p>`).join('');
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'kid-ok';
+    ok.textContent = '¡Entendido!';
+    ok.addEventListener('click', () => helpDialog.close());
+    helpDialog.append(head, body, ok);
+    helpDialog.showModal();
+  };
 
   // «?» también en la pantalla de inicio y dentro de tienda y mochila (son ventanas modales).
   const startHelp = barButton('?', 'Ayuda');

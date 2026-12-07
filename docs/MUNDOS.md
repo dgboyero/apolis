@@ -20,3 +20,9 @@
 - Jefes de dimensión: `currentGens(seed).dims.bossSpawns()` (ya se pasan a Bosses). Lugares por dimensión: `currentGens(seed).dims.places(dim)`.
 - Llaves de dimensión en los cofres: 'key_fire', 'key_ice', 'key_sky', 'key_sweet', 'key_shadow'. Activan un marco de portal construido (4 x 5 de PortalFrame, src/dims/Portals.ts).
 - Propuesta de aventuras encadenadas ya generada por Codex, sin integrar: projects/apolis/work/delegaciones/R-v09-aventura.md (src/quest/ y src/fight/FightPlus.ts, tiene 7 errores de tipos que corregir).
+
+## Zonas de región privadas (Mi barrio, v0.9.1)
+- Dimensiones 6 (Home) y 7 (Park) en sus bandas (x alrededor de d * 8192). Sin paquete sus límites miden cero: no se generan, no salen en el mapa y no hay portal.
+- El paquete (formato APR1 con gzip, ver src/barrio/RegionPack.ts) se publica cifrado con AES-GCM 256 en public/data/r1.bin (IV de 12 bytes y cifrado, sin cabeceras, fuera de la precarga del service worker). La clave en base64 solo está en Firestore families/familia/config, campo barrioKey, legible solo por cuentas permitidas. Sin clave no se baja nada. Lleva columnas (altura, bloque de arriba, edificio, fachada, tejado, adorno), plantillas en bloques, portales, rótulos, estrellas y misión. Los bloques van por nombre del enum (paleta), así no depende de su número.
+- src/world/gen/RegionGen.ts genera los trozos desde el paquete. src/barrio/Barrio.ts lee la clave al entrar con la cuenta, baja y descifra el paquete (nada se guarda en el móvil), pone el portal «Mi barrio» junto a la aldea dentro de la base (no se guarda), viaja entre zonas, va en bici por el carril rojo (player.speedScale) y lleva estrellas y misión del parque (apolis.barrio.stars y apolis.barrio.mission).
+- En el repositorio no hay nombres de calles, del colegio ni coordenadas: el conversor y los datos están fuera (workspace privado). Créditos: «© colaboradores de OpenStreetMap» abajo mientras se está en la zona y en Más, Créditos.

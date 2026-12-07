@@ -181,6 +181,17 @@ export class Online {
   private emit(patch: Partial<OnlineState>): void {
     this.state = { ...this.state, ...patch };
     this.hooks.onState(this.state);
+    // Aviso para módulos que dependen de la cuenta (Mi barrio): solo la fase, nada personal.
+    dispatchEvent(new CustomEvent('apolis-online', { detail: { phase: this.state.phase } }));
+  }
+
+  // ---------- Clave de Mi barrio (families/familia/config.barrioKey, solo cuentas permitidas) ----------
+
+  async regionKey(): Promise<string | null> {
+    if (this.state.phase !== 'in') return null;
+    const snap = await getDoc(doc(this.fs, 'families', 'familia', 'config'));
+    const key = snap.get('barrioKey') as unknown;
+    return typeof key === 'string' && key.length >= 40 ? key : null;
   }
 
   async signIn(): Promise<void> {

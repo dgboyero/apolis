@@ -17,6 +17,8 @@ export class Player {
   onGround = false;
   // Velocidad del último aterrizaje (para el daño por caída).
   landingSpeed = 0;
+  // Multiplicador de velocidad (en Mi barrio, ir por el carril bici es ir en bici).
+  speedScale = 1;
 
   constructor(private world: World) {}
 
@@ -51,8 +53,8 @@ export class Player {
   update(dt: number, moveX: number, moveZ: number, jump: boolean): void {
     // moveX: derecha(+)/izquierda(-), moveZ: adelante(+)/atrás(-)
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
-    this.vel.x = (-sin * moveZ + cos * moveX) * SPEED;
-    this.vel.z = (-cos * moveZ - sin * moveX) * SPEED;
+    this.vel.x = (-sin * moveZ + cos * moveX) * SPEED * this.speedScale;
+    this.vel.z = (-cos * moveZ - sin * moveX) * SPEED * this.speedScale;
     this.vel.y -= GRAVITY * dt;
     if (jump && this.onGround) this.vel.y = JUMP;
 
