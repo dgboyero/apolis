@@ -122,6 +122,9 @@ function arrangeHud(bar: HTMLElement, more: HTMLElement, help: HTMLElement): voi
   const map = document.getElementById('btn-map');
   const want = [book, map, more, help].filter((x): x is HTMLElement => !!x);
   if (want.some((x, i) => bar.children[i] !== x)) bar.append(...want);
+  // Con varias acciones a la vez (sígueme, consejo, regalar) en pantallas bajas, las semillas esperan.
+  const ctxCount = [...document.querySelectorAll('#context-actions > *')].filter((b) => b.getBoundingClientRect().height > 0).length;
+  document.body.classList.toggle('kid-ctx-busy', innerHeight < 450 && ctxCount >= 2);
   if (!document.getElementById('kid-clock')) {
     const sleep = [...document.querySelectorAll<HTMLButtonElement>('#hud button')].find((b) => b.textContent === 'Dormir');
     if (sleep?.parentElement) sleep.parentElement.id = 'kid-clock';
@@ -305,6 +308,7 @@ function injectStyles(): void {
     left:calc(var(--edge) + 4 * var(--tap) + 3 * var(--gap) + 12px)!important;transform:none!important;flex-wrap:nowrap!important;justify-content:flex-start!important;
     overflow-x:auto;scrollbar-width:none;touch-action:pan-x;box-sizing:border-box;
     max-width:calc(100vw - (var(--edge) + 4 * var(--tap) + 3 * var(--gap) + 12px) - clamp(52px,18vh,130px) - 50px)!important}
+  body.kid-ctx-busy #seed-selector{display:none!important}
   #seed-selector button{min-width:var(--tap)!important;min-height:var(--tap)!important;flex-shrink:0}
   /* Pantallas bajas (menos de 400 px): menos cosas a la vez */
   /* Reloj y Dormir en una fila para dejar sitio al minimapa debajo */
