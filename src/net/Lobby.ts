@@ -10,6 +10,7 @@ export class Lobby {
   private readonly readyPanel: HTMLElement;
   private readonly roomCode: HTMLElement;
   private readonly message: HTMLElement;
+  private readonly progress: HTMLProgressElement;
   private busy = false;
 
   constructor(
@@ -36,6 +37,8 @@ export class Lobby {
           <button type="button" data-back>Volver</button>
         </form>
         <p data-message role="status" aria-live="polite"></p>
+        <progress data-progress max="100" value="0" hidden
+          style="width:100%;height:22px;accent-color:#205b40"></progress>
         <section data-ready hidden>
           <p data-code-label hidden>Comparte este código</p>
           <strong data-room-code></strong>
@@ -50,6 +53,13 @@ export class Lobby {
     this.readyPanel = root.querySelector<HTMLElement>('[data-ready]')!;
     this.roomCode = root.querySelector<HTMLElement>('[data-room-code]')!;
     this.message = root.querySelector<HTMLElement>('[data-message]')!;
+    this.progress = root.querySelector<HTMLProgressElement>('[data-progress]')!;
+    // Barra «Recibiendo mundo 45 %» mientras llega el mundo del anfitrión.
+    net.onProgress = (text, percent) => {
+      this.message.textContent = text;
+      this.progress.hidden = percent === null;
+      if (percent !== null) this.progress.value = percent;
+    };
 
     try {
       const saved = localStorage.getItem(NAME_KEY);
@@ -97,6 +107,7 @@ export class Lobby {
   private saveName(): string {
     const name = playerName(this.nameInput.value);
     this.nameInput.value = name;
+    this.net.setName(name);
     try {
       localStorage.setItem(NAME_KEY, name);
     } catch {
@@ -127,6 +138,7 @@ export class Lobby {
     } catch (error) {
       this.message.textContent = error instanceof Error ? error.message : 'No se pudo abrir la partida';
     } finally {
+      this.progress.hidden = true;
       controls.forEach((control) => { control.disabled = false; });
       this.busy = false;
     }

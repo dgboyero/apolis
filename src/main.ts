@@ -17,6 +17,7 @@ import { SaveGame, SaveData } from './save/SaveGame';
 import { Lobby } from './net/Lobby';
 import { Net, playerName } from './net/Net';
 import { RemotePlayers } from './net/RemotePlayers';
+import { Flags, mountFlagButtons } from './net/Flags';
 import { loadSettings, mountSettings } from './game/Settings';
 import type { GameContext } from './game/GameContext';
 import { Village } from './village/Village';
@@ -147,6 +148,9 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
   // Estructuras: se construyen una sola vez por mundo. Al cargar se recuperan sus posiciones.
   // En partida de un amigo no se construye nada (el mundo es suyo).
   let structures: StructuresSave | null = null;
+  // En partida de un amigo, las posiciones de estructuras, temporada y portales llegan con el mundo.
+  const meta = guest ? (net.hostMeta as { structures?: unknown; seasonal?: unknown; portals?: unknown } | null) : null;
+  const guestStructures = !!meta && restoreStructures(ctx, meta.structures);
   if (!guest) {
     if (!restoreStructures(ctx, extras.structures)) buildStructures(ctx, gameSeed);
     // Zonas de Navidad, Halloween y Reyes: una vez por mundo (también en partidas de v0.4).
@@ -157,15 +161,15 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     village,
     shop,
     structures,
-    treasures: guest ? null : new Treasures(ctx, treasureList),
-    helpers: guest ? null : new Helpers(ctx, spawnPoints),
-    bosses: guest ? null : new Bosses(ctx, spawnPoints),
+    treasures: guest && !guestStructures ? null : new Treasures(ctx, treasureList),
+    helpers: guest && !guestStructures ? null : new Helpers(ctx, spawnPoints),
+    bosses: guest && !guestStructures ? null : new Bosses(ctx, spawnPoints),
     family: new Family(ctx),
     crafting: new Crafting(ctx, (block) => hotbar.select(PLACEABLE.indexOf(block))),
     monsters: new Monsters(ctx),
     dragon: new ZombieDragon(ctx),
     season: new SeasonEvents(ctx),
-    seasonal: guest ? null : new SeasonalCharacters(ctx),
+    seasonal: guest && !meta?.seasonal ? null : new SeasonalCharacters(ctx),
     bestiary: new Bestiary(ctx),
     animals: new Animals(ctx),
     shippingBin: new ShippingBin(ctx),
@@ -183,7 +187,12 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     g.shippingBin.deserialize(extras.shippingBin);
   }
   // Portales a los capítulos: una vez por mundo (también en partidas antiguas).
-  if (!guest && !g.chapters.restore(extras.portals)) g.chapters.build();
+  if (guest) {
+    if (meta?.seasonal) g.seasonal?.deserialize(meta.seasonal);
+    g.chapters.restore(meta?.portals);
+  } else if (!g.chapters.restore(extras.portals)) {
+    g.chapters.build();
+  }
   applyArmor(ctx);
   inventory.onChange(() => applyArmor(ctx));
   return g;
@@ -222,6 +231,37 @@ const net = new Net(
   remotePlayers,
   (message) => (netStatus.textContent = message),
 );
+// El anfitrión monta su partida antes de mandar el mundo: así el amigo recibe aldea y estructuras
+// aunque se una antes de que el anfitrión pulse Entrar.
+net.beforeSend = () => {
+  if (!game && !net.isGuest && loadedSave !== undefined) game = buildGame(loadedSave, false);
+};
+net.getMeta = () => (game ? {
+  structures: game.structures, seasonal: game.seasonal?.serialize(), portals: game.chapters.serialize(),
+} : null);
+
+// Banderas: una por jugador, se ven y se mueven en todos los móviles de la partida.
+const flags = new Flags();
+scene.add(flags.group);
+net.attachFlags(flags);
+const showGoButton = mountFlagButtons(
+  document.getElementById('tools')!,
+  () => {
+    if (!playing) return;
+    const placed = net.placeFlag(Math.floor(player.pos.x), Math.floor(player.pos.y), Math.floor(player.pos.z));
+    if (placed) health.say('Has puesto tu bandera');
+  },
+  () => {
+    const flag = flags.get(net.myName);
+    if (!playing || !flag || ctx.mount?.active) return;
+    // Si alguien ha construido encima, se sube hasta el primer hueco libre.
+    let y = flag.y;
+    while (y < world.surfaceHeight(flag.x, flag.z) && (world.isSolid(flag.x, y, flag.z) || world.isSolid(flag.x, y + 1, flag.z))) y++;
+    player.pos.set(flag.x + 0.5, y, flag.z + 0.5);
+    player.vel.set(0, 0, 0);
+  },
+);
+flags.onChange = () => showGoButton(flags.get(net.myName) !== null);
 
 // Lucha: punto único. Más adelante elegirá al azar entre FightMode y otro estilo (EnergyFight).
 interface FightOpts {
@@ -466,6 +506,7 @@ const collect = (): SaveData => {
     extras.shippingBin = g.shippingBin.serialize();
     extras.portals = g.chapters.serialize();
   }
+  extras.flags = flags.serialize();
   return {
     version: 1,
     seed: gameSeed,
@@ -475,9 +516,14 @@ const collect = (): SaveData => {
   };
 };
 let stopAuto: () => void = () => {};
+// undefined mientras se lee el guardado, null si no hay.
+let loadedSave: SaveData | null | undefined = undefined;
 const savedGame: Promise<SaveData | null> = saveGame.load(SAVE_SLOT).then((s) => {
-  if (!s) return null;
+  // Si ya estás en la partida de un amigo, tu guardado no pisa su mundo.
+  if (!s || net.isGuest) return (loadedSave = null);
+  loadedSave = s;
   world.loadData(s.world);
+  flags.deserialize(s.extras.flags);
   farming.deserialize(s.extras.farming);
   crops.deserialize(s.extras.crops);
   inventory.deserialize(s.extras.inventory);
@@ -487,7 +533,7 @@ const savedGame: Promise<SaveData | null> = saveGame.load(SAVE_SLOT).then((s) =>
   player.pitch = s.player.pitch;
   gameSeed = s.seed;
   return s;
-}).catch(() => null);
+}).catch(() => (loadedSave = null));
 saveGame.mountNewWorldButton(async () => {
   stopAuto();
   await saveGame.remove(SAVE_SLOT);
@@ -507,12 +553,15 @@ new Lobby(startEl, net, async () => {
   } else {
     renderer.domElement.requestPointerLock();
   }
-  isGuest = net.seed !== world.seed;
+  isGuest = net.isGuest;
   const save = await savedGame;
   if (isGuest) gameSeed = net.seed;
   game ??= buildGame(isGuest ? null : save, isGuest);
   if (isGuest || !save) spawn();
   if (!isGuest) stopAuto = saveGame.startAutoSave(SAVE_SLOT, collect);
+  // El invitado no guarda ni puede borrar su propio mundo desde la partida del amigo.
+  else document.getElementById('new-world-btn')?.setAttribute('hidden', '');
+  flags.onChange?.();
   inventory.creative = settings.mode === 'creative';
   refreshCounts();
   startEl.hidden = true;
@@ -577,6 +626,7 @@ function frame(): void {
   clockUi.update();
   cropMesh.update();
   remotePlayers.update(dt);
+  flags.update(performance.now() / 1000);
 
   camera.position.copy(player.eye());
   camera.lookAt(camera.position.clone().add(player.lookDir()));
@@ -595,4 +645,7 @@ renderer.setAnimationLoop(frame);
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
   Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game } });
+}
+if (new URLSearchParams(location.search).has('prueba')) {
+  Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, game: () => game } });
 }
