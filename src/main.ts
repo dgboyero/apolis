@@ -49,6 +49,7 @@ import { Bosses } from './structures/Bosses';
 import { Tutorial, tutorialDone } from './ui/Tutorial';
 import { DailyReward } from './ui/DailyReward';
 import { addContextButton } from './ui/ContextActions';
+import { MapView } from './ui/MapView';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
@@ -244,6 +245,8 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
   inventory.onChange(() => applyArmor(ctx));
   // Multijugador: el anfitrión mueve monstruos y animales y guarda los cofres. El invitado ve copias.
   entitySync.attach({ ctx, monsters: g.monsters, bestiary: g.bestiary, animals: g.animals, chests: g.crafting.chests }, guest);
+  // Sitios descubiertos del mapa: en partida de un amigo empiezan de cero y no se guardan.
+  mapView.deserialize(guest ? null : extras.discovered);
   return g;
 }
 
@@ -315,6 +318,13 @@ const showGoButton = mountFlagButtons(
   },
 );
 flags.onChange = () => showGoButton(flags.get(net.myName) !== null);
+
+// Mapa (v0.8): minimapa, botón 🗺️ y mapa grande con jugadores, banderas, aldea, portales y sitios descubiertos.
+const mapView = new MapView({
+  world, player, remotePlayers, flags, ctx,
+  me: () => ({ name: net.myName, color: net.myColor }),
+  portals: () => game?.chapters.serialize() ?? [],
+});
 
 // Lucha: punto único. Más adelante elegirá al azar entre FightMode y otro estilo (EnergyFight).
 interface FightOpts {
@@ -538,7 +548,7 @@ function updateMood(dt: number): void {
   audio.setMood(dungeon ? 'dungeon' : xmas ? 'christmas' : dayNight.isNight ? 'night' : near('village', 30) ? 'village' : 'day');
 }
 
-const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen);
+const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
 input.onSelect = (i) => {
@@ -634,6 +644,7 @@ const collect = (): SaveData => {
     extras.animals = g.animals.serialize();
     extras.shippingBin = g.shippingBin.serialize();
     extras.portals = g.chapters.serialize();
+    extras.discovered = mapView.serialize();
   }
   extras.flags = flags.serialize();
   return {
@@ -779,6 +790,7 @@ function frame(): void {
   remotePlayers.update(dt);
   entitySync.update(dt);
   flags.update(performance.now() / 1000);
+  mapView.update(dt, playing && !!g && !fighting);
 
   camera.position.copy(player.eye());
   camera.lookAt(camera.position.clone().add(player.lookDir()));
@@ -797,6 +809,7 @@ renderer.setAnimationLoop(frame);
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
   Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges,
+    map: () => mapView,
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }
 if (new URLSearchParams(location.search).has('prueba')) {
