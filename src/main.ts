@@ -290,6 +290,8 @@ const entitySync = new EntitySync(net, remotePlayers);
 net.beforeSend = () => {
   if (!game && !net.isGuest && loadedSave !== undefined) game = buildGame(loadedSave, false);
 };
+// El invitado genera el mundo con esta semilla y solo recibe la diferencia.
+net.getBaseSeed = () => gameSeed;
 net.getMeta = () => (game ? {
   structures: game.structures, seasonal: game.seasonal?.serialize(), portals: game.chapters.serialize(),
   village: { placement: game.village.serialize().placement }, animals: game.animals.serialize().origin,

@@ -1,6 +1,8 @@
-import { Peer, type DataConnection } from 'peerjs';
+import { Peer } from 'peerjs';
+import type { ConnLike as DataConnection, PeerFactory, PeerLike } from './Transport';
 import { BLOCKS, type Block } from '../world/blocks';
 import type { World } from '../world/World';
+import { packWorld, unpackWorld } from '../world/WorldDiff';
 import type { RemotePlayers } from './RemotePlayers';
 import { PLAYER_COLORS } from './RemotePlayers';
 import type { FlagData, Flags } from './Flags';
@@ -35,6 +37,7 @@ const PEER_OPTIONS = {
 const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy', 'pick', 'hunt']);
 // Estos se pueden perder sin problema: el siguiente los sustituye.
 const DROPPABLE = new Set(['pos', 'mobs', 'time']);
+export const TEXT_PRIVATE = 'Esta partida es privada. Pídele a papá que te dé permiso';
 const TEXT_RETRY = 'Se cortó la conexión. Probando otra vez…';
 
 export interface Pose {
@@ -65,6 +68,9 @@ interface WelcomeMessage {
   t: 'welcome';
   c: number;
   size: number;
+  // v0.8: semilla del mundo base y tamaño del paquete (diferencia comprimida).
+  seed?: number;
+  z?: number;
   // Datos del anfitrión que no van en los bloques: estructuras, temporada, portales.
   m?: unknown;
 }
@@ -120,7 +126,7 @@ interface Pending {
 }
 
 interface Session {
-  peer: Peer;
+  peer: PeerLike;
   role: Role;
   hostId: string;
   name: string;
@@ -199,6 +205,8 @@ export class Net {
   // Anfitrión: prepara su partida (aldea, estructuras) antes de mandar el mundo y da sus datos extra.
   beforeSend: (() => void) | null = null;
   getMeta: (() => unknown) | null = null;
+  // Semilla con la que se generó el mundo del anfitrión: el invitado genera lo mismo y solo recibe la diferencia.
+  getBaseSeed: (() => number) | null = null;
   // Invitado: datos extra recibidos del anfitrión.
   hostMeta: unknown = null;
   // Mensajes de juego recibidos (from es el id del jugador que lo manda, en el invitado siempre el anfitrión).
@@ -207,6 +215,9 @@ export class Net {
   private roomSeed: number;
   private flags: Flags | null = null;
   private name = 'Explorador';
+  // Cómo se crean las conexiones. Por defecto PeerJS (mismo wifi o redes sin CGNAT).
+  // Con la cuenta de Google, src/online pone su transporte propio con relé por Firebase.
+  peerFactory: PeerFactory = (id) => (id ? new Peer(id, PEER_OPTIONS) : new Peer(PEER_OPTIONS)) as unknown as PeerLike;
 
   constructor(
     private readonly world: World,
@@ -321,7 +332,13 @@ export class Net {
     this.setName(name);
     return new Promise<void>((resolve, reject) => {
       const id = `apolis-${code}`;
-      const peer = role === 'host' ? new Peer(id, PEER_OPTIONS) : new Peer(PEER_OPTIONS);
+      let peer: PeerLike;
+      try {
+        peer = this.peerFactory(role === 'host' ? id : null);
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(TEXT_TIMEOUT));
+        return;
+      }
       const session: Session = {
         peer, role, hostId: id, name: this.name, color: 0, links: new Map(),
         pending: { resolve, reject }, timer: 0, positions: 0, retries: 0,
@@ -354,6 +371,8 @@ export class Net {
           this.stop(session, new CodeInUse('No se pudo reservar un código'));
         } else if (error.type === 'peer-unavailable') {
           this.stop(session, new Error('No encontramos esa partida. Mira bien las cuatro letras'));
+        } else if (error.type === 'private') {
+          this.stop(session, new Error(TEXT_PRIVATE));
         } else if (error.type === 'network' || error.type === 'server-error') {
           this.stop(session, new Error('No hay conexión a internet. Prueba otra vez en un momento'));
         } else {
@@ -419,7 +438,7 @@ export class Net {
     this.connectToHost(session);
   }
 
-  private rejectFullRoom(peer: Peer, connection: DataConnection): void {
+  private rejectFullRoom(peer: PeerLike, connection: DataConnection): void {
     const timer = window.setTimeout(() => connection.close(), 1500);
     const deny = () => this.send(connection, { t: 'bye', id: peer.id });
     connection.on('close', () => window.clearTimeout(timer));
@@ -465,16 +484,27 @@ export class Net {
     } catch (error) {
       console.warn('Preparar partida', error);
     }
-    const data = this.world.data.slice();
-    const seed = this.roomSeed;
+    const seed = this.getBaseSeed?.() ?? this.roomSeed;
+    this.roomSeed = seed;
     link.sending = true;
+    // Solo viaja la diferencia con el mundo de la semilla, comprimida (unos KB en vez de 3 MB).
+    const size = this.world.data.length;
+    let data: Uint8Array;
+    try {
+      data = await packWorld(seed, this.world.data.slice());
+    } catch (error) {
+      console.warn('Empaquetar mundo', error);
+      this.drop(session, link);
+      return;
+    }
+    if (!alive()) return;
     let meta: unknown = null;
     try {
       meta = this.getMeta?.() ?? null;
     } catch {
       meta = null;
     }
-    this.send(connection, { t: 'welcome', c: link.color, size: data.length, m: meta });
+    this.send(connection, { t: 'welcome', c: link.color, size, seed, z: data.length, m: meta });
     for (let offset = 0; offset < data.length; offset += CHUNK_BYTES) {
       while (alive() && backlog(connection) > HIGH_WATER_BYTES) await pause(FLOW_WAIT_MS);
       if (!alive()) return;
@@ -543,13 +573,14 @@ export class Net {
   }
 
   private receiveWelcome(session: Session, link: Link, message: Record<string, unknown>): void {
-    if (message.size !== this.world.data.length) {
+    const z = message.z;
+    if (message.size !== this.world.data.length || !isInt(z) || z < 1 || z > message.size + 1024 * 1024) {
       this.stop(session, new Error('Esa partida es de otra versión del juego. Actualizad los dos'));
       return;
     }
     session.color = readColor(message.c);
     this.hostMeta = message.m ?? null;
-    link.size = message.size;
+    link.size = z;
     link.snapshot = null;
     // Las banderas de tu mundo no valen en el de tu amigo: llegarán las suyas.
     this.flags?.clear();
@@ -562,20 +593,13 @@ export class Net {
     // PeerJS entrega un ArrayBuffer si el mensaje cabe en un paquete y un Uint8Array si lo tuvo que trocear.
     const chunk = message.data instanceof ArrayBuffer ? new Uint8Array(message.data)
       : message.data instanceof Uint8Array ? message.data : null;
-    const size = this.world.data.length;
+    const size = link.size;
     const expected = link.snapshot?.offset ?? 0;
-    if (link.size !== size || !isNumber(seed) || !Number.isSafeInteger(seed) || offset !== expected ||
+    if (size < 1 || !isNumber(seed) || !Number.isSafeInteger(seed) || offset !== expected ||
         !chunk || chunk.byteLength !== Math.min(CHUNK_BYTES, size - expected) ||
         (link.snapshot !== null && link.snapshot.seed !== seed)) {
       this.stop(session, new Error('No se pudo recibir el mundo. Probad otra vez'));
       return;
-    }
-
-    for (const block of chunk) {
-      if (!isBlock(block)) {
-        this.stop(session, new Error('No se pudo leer el mundo'));
-        return;
-      }
     }
 
     const snapshot = link.snapshot ?? { data: new Uint8Array(size), offset: 0, seed };
@@ -586,15 +610,32 @@ export class Net {
     const percent = Math.floor((snapshot.offset / size) * 100);
     this.onProgress?.(`Recibiendo mundo ${percent} %`, percent);
     if (snapshot.offset !== size) return;
+    link.snapshot = null;
+    void this.finishWorld(session, link, snapshot);
+  }
 
+  // El invitado genera el mundo de la semilla y le aplica la diferencia recibida.
+  private async finishWorld(session: Session, link: Link, snapshot: Snapshot): Promise<void> {
+    this.onProgress?.('Construyendo el mundo…', 100);
+    let data: Uint8Array;
     try {
-      this.world.loadData(snapshot.data);
+      data = await unpackWorld(snapshot.seed, snapshot.data);
+      if (data.length !== this.world.data.length) throw new Error('Tamaño');
+      const valid = new Uint8Array(256);
+      for (let b = 0; b < 256; b++) valid[b] = isBlock(b) ? 1 : 0;
+      for (let i = 0; i < data.length; i++) if (!valid[data[i]]) throw new Error('Bloque');
+    } catch {
+      this.stop(session, new Error('No se pudo leer el mundo'));
+      return;
+    }
+    if (this.session !== session || session.links.get(link.connection.peer) !== link) return;
+    try {
+      this.world.loadData(data);
     } catch {
       this.stop(session, new Error('No se pudo cargar el mundo'));
       return;
     }
     this.roomSeed = snapshot.seed;
-    link.snapshot = null;
     link.active = true;
     this.ready(session);
   }
