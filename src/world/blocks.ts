@@ -16,6 +16,13 @@ export enum Block {
   CropRipe,
   Workbench,
   Chest,
+  CoalOre,
+  CopperOre,
+  IronOre,
+  GoldOre,
+  LapisOre,
+  RedOre,
+  DiamondOre,
 }
 
 export interface BlockInfo {
@@ -43,6 +50,13 @@ export const BLOCKS: Record<Block, BlockInfo> = {
   [Block.CropRipe]: { name: 'Cosecha', color: 0xffc107, solid: false, transparent: true },
   [Block.Workbench]: { name: 'Mesa de trabajo', color: 0xb5835a, solid: true, placeable: true },
   [Block.Chest]: { name: 'Cofre', color: 0x8d5524, solid: true, placeable: true },
+  [Block.CoalOre]: { name: 'Carbón', color: 0x3a3a3a, solid: true, placeable: true },
+  [Block.CopperOre]: { name: 'Cobre', color: 0xc8733f, solid: true, placeable: true },
+  [Block.IronOre]: { name: 'Hierro', color: 0xd8c3a5, solid: true, placeable: true },
+  [Block.GoldOre]: { name: 'Oro', color: 0xffd700, solid: true, placeable: true },
+  [Block.LapisOre]: { name: 'Lapislázuli', color: 0x1f4fbf, solid: true, placeable: true },
+  [Block.RedOre]: { name: 'Piedra roja', color: 0xd1001f, solid: true, placeable: true },
+  [Block.DiamondOre]: { name: 'Diamante', color: 0x5ff5f0, solid: true, placeable: true },
 };
 
 export const PLACEABLE: Block[] = (Object.keys(BLOCKS) as unknown as Block[])

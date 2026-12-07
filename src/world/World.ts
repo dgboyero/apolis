@@ -77,6 +77,7 @@ export class World {
         for (let y = h; y < WATER_LEVEL; y++) this.set(x, y, z, Block.Water, false);
       }
     }
+    this.generateOres(rnd);
     // Árboles sencillos sobre la hierba.
     for (let i = 0; i < 700; i++) {
       const x = 2 + Math.floor(rnd() * (SIZE_X - 4));
@@ -90,6 +91,32 @@ export class World {
             if (Math.abs(dx) + Math.abs(dz) + (dy - 3) > 3) continue;
             if (this.get(x + dx, y + dy, z + dz) === Block.Air) this.set(x + dx, y + dy, z + dz, Block.Leaves, false);
           }
+    }
+  }
+
+  // Minerales en vetas dentro de la piedra. Cuanto más valioso, más hondo y más raro.
+  private generateOres(rnd: () => number): void {
+    const area = (SIZE_X * SIZE_Z) / (64 * 64);
+    const ores: Array<[Block, number, number, number]> = [
+      // bloque, vetas por cada 64x64, altura máxima, tamaño de veta
+      [Block.CoalOre, 30, 30, 8],
+      [Block.CopperOre, 18, 24, 6],
+      [Block.IronOre, 16, 20, 6],
+      [Block.LapisOre, 6, 12, 4],
+      [Block.RedOre, 8, 10, 5],
+      [Block.GoldOre, 5, 10, 4],
+      [Block.DiamondOre, 3, 6, 3],
+    ];
+    for (const [ore, perArea, maxY, size] of ores) {
+      for (let i = 0; i < perArea * area; i++) {
+        let x = Math.floor(rnd() * SIZE_X), y = 1 + Math.floor(rnd() * (maxY - 1)), z = Math.floor(rnd() * SIZE_Z);
+        for (let k = 0; k < size; k++) {
+          if (this.get(x, y, z) === Block.Stone) this.set(x, y, z, ore, false);
+          x += Math.floor(rnd() * 3) - 1;
+          y += Math.floor(rnd() * 3) - 1;
+          z += Math.floor(rnd() * 3) - 1;
+        }
+      }
     }
   }
 

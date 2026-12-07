@@ -1,0 +1,320 @@
+import type { GameContext } from '../game/GameContext';
+import type { RayHit } from '../world/World';
+import { Block, BLOCKS } from '../world/blocks';
+import { Chests, type ChestPosition } from './Chests';
+import { EconomyPanel, economyButton, itemBadge, paragraph } from './EconomyPanel';
+import { inventoryStacks, itemName, takeFromInventory, type ItemStack } from './Items';
+
+interface Recipe {
+  output: ItemStack;
+  ingredients: readonly ItemStack[];
+  table?: boolean;
+}
+
+const RECIPES: readonly Recipe[] = [
+  { output: { item: Block.Planks, amount: 4 }, ingredients: [{ item: Block.Wood, amount: 1 }] },
+  { output: { item: 'stick', amount: 4 }, ingredients: [{ item: Block.Planks, amount: 2 }] },
+  { output: { item: Block.Workbench, amount: 1 }, ingredients: [{ item: Block.Planks, amount: 4 }] },
+  { output: { item: Block.Chest, amount: 1 }, ingredients: [{ item: Block.Planks, amount: 8 }] },
+  {
+    output: { item: 'wood_pickaxe', amount: 1 }, table: true,
+    ingredients: [{ item: Block.Planks, amount: 3 }, { item: 'stick', amount: 2 }],
+  },
+  {
+    output: { item: 'stone_pickaxe', amount: 1 }, table: true,
+    ingredients: [{ item: Block.Stone, amount: 3 }, { item: 'stick', amount: 2 }],
+  },
+  {
+    output: { item: 'wood_axe', amount: 1 }, table: true,
+    ingredients: [{ item: Block.Planks, amount: 3 }, { item: 'stick', amount: 2 }],
+  },
+  {
+    output: { item: 'hoe', amount: 1 }, table: true,
+    ingredients: [{ item: Block.Planks, amount: 2 }, { item: 'stick', amount: 2 }],
+  },
+  {
+    output: { item: 'sword', amount: 1 }, table: true,
+    ingredients: [{ item: Block.Planks, amount: 2 }, { item: 'stick', amount: 1 }],
+  },
+  { output: { item: 'bread', amount: 1 }, table: true, ingredients: [{ item: 'crop', amount: 3 }] },
+];
+
+const FOODS = [
+  { item: 'bread', hearts: 3 },
+  { item: 'apple', hearts: 1 },
+] as const;
+
+const REACH = 4;
+const CHEST_RAY_REACH = REACH - 1e-9;
+
+function bindTransfer(button: HTMLButtonElement, transfer: (all: boolean) => void): void {
+  let start: { x: number; y: number; id: number } | undefined;
+  let timer: number | undefined;
+  let held = false;
+
+  const cancel = () => {
+    if (timer !== undefined) window.clearTimeout(timer);
+    timer = undefined;
+    start = undefined;
+  };
+
+  button.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    cancel();
+    held = false;
+    start = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    timer = window.setTimeout(() => {
+      held = true;
+      transfer(true);
+    }, 550);
+  });
+  button.addEventListener('pointermove', (event) => {
+    if (start?.id === event.pointerId &&
+        Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) {
+      held = true;
+      cancel();
+    }
+  });
+  for (const name of ['pointerup', 'pointercancel', 'pointerleave']) {
+    button.addEventListener(name, cancel);
+  }
+  button.addEventListener('contextmenu', (event) => event.preventDefault());
+  button.addEventListener('click', (event) => {
+    if (!held || event.detail === 0) transfer(false);
+    held = false;
+  });
+}
+
+export class Crafting {
+  readonly chests: Chests;
+  private readonly panel: EconomyPanel;
+  private readonly chestButton: HTMLButtonElement;
+  private view: 'things' | 'recipes' | 'chest' = 'things';
+  private openedChest: ChestPosition | null = null;
+  private tableNearby = false;
+  private timeUntilTableCheck = 0;
+  private refreshPending = false;
+
+  constructor(
+    private readonly ctx: GameContext,
+    private readonly selectBlock: (block: Block) => void,
+  ) {
+    this.chests = new Chests(ctx);
+    this.panel = new EconomyPanel(ctx.hud, 'apolis-backpack');
+
+    const actions = document.createElement('div');
+    actions.className = 'apolis-economy-actions';
+    const backpack = economyButton('🎒', () => this.showBackpack());
+    backpack.setAttribute('aria-label', 'Abrir mochila');
+    this.chestButton = economyButton('📦 Abrir cofre', () => this.showChest());
+    this.chestButton.hidden = true;
+    actions.append(backpack, this.chestButton);
+    ctx.hud.append(actions);
+    ctx.inventory.onChange(() => this.scheduleRefresh());
+  }
+
+  get isOpen(): boolean {
+    return this.panel.isOpen;
+  }
+
+  update(dt: number, hit: RayHit | null): void {
+    const aimingAtChest = hit !== null && this.chests.exists(hit.hit);
+    const canOpenChest = aimingAtChest && this.findChest() !== null;
+    if (this.chestButton.hidden === canOpenChest) this.chestButton.hidden = !canOpenChest;
+
+    if (!this.isOpen) return;
+    if (this.view === 'chest' && this.openedChest && !this.chests.exists(this.openedChest)) {
+      this.panel.close(false);
+    }
+    if (this.view !== 'recipes') return;
+
+    this.timeUntilTableCheck -= dt;
+    if (this.timeUntilTableCheck > 0) return;
+    this.timeUntilTableCheck = 0.15;
+    const nearby = this.hasWorkbench();
+    if (nearby !== this.tableNearby) this.render();
+  }
+
+  private showBackpack(): void {
+    this.view = 'things';
+    this.openedChest = null;
+    this.panel.show('🎒 Mochila');
+    this.render();
+  }
+
+  private showChest(): void {
+    const position = this.findChest();
+    if (!position) return;
+    this.view = 'chest';
+    this.openedChest = position;
+    this.panel.show('📦 Cofre');
+    this.render();
+  }
+
+  private findChest(): ChestPosition | null {
+    const { world, player } = this.ctx;
+    const hit = world.raycast(player.eye(), player.lookDir(), CHEST_RAY_REACH);
+    return hit && this.chests.exists(hit.hit) ? hit.hit : null;
+  }
+
+  private hasWorkbench(): boolean {
+    const { world, player } = this.ctx;
+    const pos = player.pos;
+    const minX = Math.ceil(pos.x - REACH - 0.5);
+    const minY = Math.ceil(pos.y - REACH - 0.5);
+    const minZ = Math.ceil(pos.z - REACH - 0.5);
+    const maxX = Math.floor(pos.x + REACH - 0.5);
+    const maxY = Math.floor(pos.y + REACH - 0.5);
+    const maxZ = Math.floor(pos.z + REACH - 0.5);
+
+    for (let x = minX; x <= maxX; x++) {
+      for (let y = minY; y <= maxY; y++) {
+        for (let z = minZ; z <= maxZ; z++) {
+          const distanceSquared = (x + 0.5 - pos.x) ** 2 + (y + 0.5 - pos.y) ** 2 + (z + 0.5 - pos.z) ** 2;
+          if (distanceSquared < REACH ** 2 && world.get(x, y, z) === Block.Workbench) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private scheduleRefresh(): void {
+    if (!this.isOpen || this.refreshPending) return;
+    this.refreshPending = true;
+    queueMicrotask(() => {
+      this.refreshPending = false;
+      if (this.isOpen) this.render();
+    });
+  }
+
+  private render(): void {
+    if (this.view === 'chest') {
+      if (this.openedChest && this.chests.exists(this.openedChest)) this.renderChest(this.openedChest);
+      else this.panel.close(false);
+      return;
+    }
+
+    const tabs = document.createElement('div');
+    tabs.className = 'apolis-economy-tabs';
+    const views = [['things', 'Mis cosas'], ['recipes', 'Fabricar']] as const;
+    for (const [view, label] of views) {
+      const button = economyButton(label, () => {
+        this.view = view;
+        this.panel.body.scrollTop = 0;
+        this.render();
+      });
+      button.setAttribute('aria-pressed', String(this.view === view));
+      button.dataset.focusKey = view;
+      tabs.append(button);
+    }
+
+    const coins = paragraph(`🪙 Monedas ${this.ctx.inventory.count('coins')}`);
+    this.panel.replaceContent(coins, tabs, this.view === 'things' ? this.renderThings() : this.renderRecipes());
+  }
+
+  private renderThings(): HTMLElement {
+    const section = document.createElement('section');
+    const grid = document.createElement('div');
+    grid.className = 'apolis-economy-grid';
+    const stacks = inventoryStacks(this.ctx.inventory).filter(({ item }) => item !== 'coins');
+
+    for (const { item, amount } of stacks) {
+      let card: HTMLElement;
+      if (typeof item === 'number' && BLOCKS[item].placeable) {
+        const button = economyButton('', () => {
+          this.selectBlock(item);
+          this.panel.close();
+        });
+        button.setAttribute('aria-label', `Elegir ${itemName(item)} para colocar. Tienes ${amount}.`);
+        button.dataset.focusKey = `block-${item}`;
+        card = button;
+      } else {
+        card = document.createElement('div');
+      }
+      card.classList.add('apolis-economy-card');
+      card.append(itemBadge(item, amount));
+      grid.append(card);
+    }
+    if (stacks.some(({ item }) => typeof item === 'number' && BLOCKS[item].placeable)) {
+      section.append(paragraph('Toca un bloque para elegirlo.'));
+    }
+    section.append(stacks.length ? grid : paragraph('Tu mochila está vacía.'));
+
+    for (const { item, hearts } of FOODS) {
+      if (this.ctx.inventory.count(item) < 1) continue;
+      const eat = economyButton(`Comer ${itemName(item).toLowerCase()} · ${hearts} ❤`, () => {
+        if (takeFromInventory(this.ctx.inventory, item, 1)) this.ctx.health.heal(hearts);
+      });
+      eat.dataset.focusKey = `eat-${item}`;
+      section.append(eat);
+    }
+    return section;
+  }
+
+  private renderRecipes(): HTMLElement {
+    this.tableNearby = this.hasWorkbench();
+    const section = document.createElement('section');
+    section.append(paragraph(this.tableNearby ? 'Tienes una mesa cerca.' : 'Acércate a una mesa para fabricar más cosas.'));
+
+    for (const recipe of RECIPES) {
+      const row = document.createElement('div');
+      row.className = 'apolis-economy-row';
+      const details = document.createElement('div');
+      const needs = recipe.ingredients.map(({ item, amount }) => `${itemName(item)} ×${amount}`).join(' + ');
+      details.append(itemBadge(recipe.output.item, recipe.output.amount), paragraph(`Necesitas ${needs}`));
+      if (recipe.table && !this.tableNearby) details.append(paragraph('Hace falta una mesa de trabajo.'));
+      const button = economyButton('Fabricar', () => this.make(recipe));
+      button.setAttribute('aria-label', `Fabricar ${itemName(recipe.output.item)}`);
+      button.dataset.focusKey = `recipe-${recipe.output.item}`;
+      button.disabled = !this.canMake(recipe, this.tableNearby);
+      row.append(details, button);
+      section.append(row);
+    }
+    return section;
+  }
+
+  private canMake(recipe: Recipe, tableNearby: boolean): boolean {
+    return (!recipe.table || tableNearby) &&
+      recipe.ingredients.every(({ item, amount }) => this.ctx.inventory.count(item) >= amount);
+  }
+
+  private make(recipe: Recipe): void {
+    if (!this.canMake(recipe, !recipe.table || this.hasWorkbench())) {
+      this.render();
+      return;
+    }
+    for (const { item, amount } of recipe.ingredients) {
+      takeFromInventory(this.ctx.inventory, item, amount);
+    }
+    this.ctx.inventory.add(recipe.output.item, recipe.output.amount);
+  }
+
+  private renderChest(position: ChestPosition): void {
+    const columns = document.createElement('div');
+    columns.className = 'apolis-economy-columns';
+    for (const toChest of [true, false]) {
+      const column = document.createElement('section');
+      const title = document.createElement('h3');
+      title.textContent = toChest ? 'Mochila' : 'Cofre';
+      const grid = document.createElement('div');
+      grid.className = 'apolis-economy-grid';
+      const stacks = toChest ? inventoryStacks(this.ctx.inventory) : this.chests.stacks(position);
+      for (const { item, amount } of stacks) {
+        const button = economyButton('');
+        button.classList.add('apolis-economy-transfer');
+        button.dataset.focusKey = `${toChest}:${typeof item}:${item}`;
+        button.setAttribute('aria-label', `${toChest ? 'Guardar' : 'Sacar'} ${itemName(item)}. Hay ${amount}.`);
+        button.append(itemBadge(item, amount));
+        bindTransfer(button, (all) => {
+          if (this.isOpen && this.openedChest === position && this.chests.transfer(position, item, toChest, all)) {
+            this.scheduleRefresh();
+          }
+        });
+        grid.append(button);
+      }
+      column.append(title, stacks.length ? grid : paragraph('Aquí no hay nada.'));
+      columns.append(column);
+    }
+    this.panel.replaceContent(paragraph('Toca para mover uno. Mantén pulsado para mover todos.'), columns);
+  }
+}
