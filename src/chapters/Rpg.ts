@@ -2489,6 +2489,13 @@ export async function playRpg(opts: RpgOptions): Promise<RpgResult> {
         if (enemy) enemy.hp = 1;
       },
       phase: () => phase,
+      // Estado de solo lectura para el bot de las pruebas jugadas (tests/e2e).
+      state: () => ({
+        phase, x: playerX, y: playerY, moving: moveProgress < 1, boss: bossPos, bossDefeated,
+        grid, walkable: [...WALKABLE_TILES], npcs: npcs.map((n) => ({ x: n.x, y: n.y })),
+        enemy: enemy ? { hp: enemy.hp, maxHp: enemy.maxHp, boss: enemy.isBoss } : null,
+        heroes: heroes.map((h) => ({ hp: h.hp, maxHp: h.maxHp, mp: h.mp })), hpPotions, coins,
+      }),
     });
     // Arranque del capitulo con la escena inicial
     syncHud();

@@ -53,10 +53,12 @@ const attacks = {
   damage: number;
 }>;
 
+// Ajustado para niños de 9 años con el dedo en el móvil: antes el nivel 3 (Rey Gruñón) ganaba en 7 segundos
+// y el 2 (Guardián) casi siempre. Probado con tests/e2e/suites/luchaclasica.cjs.
 const levels = {
-  1: { health: 76, speed: 101, delay: 0.55, attack: 0.43, guard: 0.09, damage: 0.42 },
-  2: { health: 88, speed: 128, delay: 0.39, attack: 0.58, guard: 0.18, damage: 0.58 },
-  3: { health: 100, speed: 154, delay: 0.27, attack: 0.70, guard: 0.28, damage: 0.76 },
+  1: { health: 70, speed: 95, delay: 0.70, attack: 0.38, guard: 0.06, damage: 0.32 },
+  2: { health: 80, speed: 110, delay: 0.60, attack: 0.45, guard: 0.12, damage: 0.40 },
+  3: { health: 90, speed: 125, delay: 0.50, attack: 0.50, guard: 0.18, damage: 0.50 },
 } as const;
 
 const keyControls = new Map<string, Control>([

@@ -79,11 +79,13 @@ const BEAM_DURATION = 0.38;
 const CLASH_WINDOW = 0.25;
 const EDGE = 26;
 
+// Ajustado para niños de 9 años con el dedo en el móvil: antes se perdía ya contra el nivel 2.
+// Probado con tests/e2e/suites/luchaenergia.cjs.
 const LEVELS = {
-  1: { health: 66, speed: 98, delay: 0.76, damage: 0.38, charge: 18, dodge: 0.05, tapRate: 1.4 },
-  2: { health: 80, speed: 133, delay: 0.53, damage: 0.52, charge: 22, dodge: 0.22, tapRate: 2 },
-  3: { health: 94, speed: 170, delay: 0.35, damage: 0.67, charge: 26, dodge: 0.43, tapRate: 2.8 },
-  4: { health: 108, speed: 205, delay: 0.20, damage: 0.86, charge: 33, dodge: 0.76, tapRate: 3.8 },
+  1: { health: 60, speed: 90, delay: 0.90, damage: 0.30, charge: 16, dodge: 0.05, tapRate: 1.2 },
+  2: { health: 70, speed: 105, delay: 0.80, damage: 0.38, charge: 18, dodge: 0.12, tapRate: 1.5 },
+  3: { health: 80, speed: 120, delay: 0.65, damage: 0.45, charge: 20, dodge: 0.20, tapRate: 1.9 },
+  4: { health: 92, speed: 140, delay: 0.50, damage: 0.55, charge: 24, dodge: 0.30, tapRate: 2.4 },
 } as const;
 
 const COMBO = [

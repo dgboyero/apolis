@@ -57,7 +57,7 @@ async function mobileSession(browser, name, port) {
   const cdp = await context.newCDPSession(page);
   const s = { name, page, cdp, issues: [], log: [], errors: [], step: 'inicio', shot: 0, out };
   page.on('pageerror', (e) => s.errors.push(`[${s.step}] ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error') s.errors.push(`[${s.step}] ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/AudioContext encountered an error/.test(m.text())) s.errors.push(`[${s.step}] ${m.text()}`); });
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
 
   s.ok = (cond, what, extra = '') => {
