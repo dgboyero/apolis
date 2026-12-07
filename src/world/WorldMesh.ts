@@ -1,191 +1,286 @@
 import * as THREE from 'three';
-import { Block, BLOCKS, isCropBlock } from './blocks';
-import { World } from './World';
 import { getBlockAtlas, makeWaterTexture, tileFor, tileUV, Tile } from '../render/BlockTextures';
-import { CX, CZ, CHUNK, copyChunk, meshChunk, PADDED_SIZE, type ChunkResult, type MeshArrays, type MeshTables } from './ChunkMesher';
+import { Block, BLOCKS, isCropBlock } from './blocks';
+import { copyChunk, meshChunk, PADDED_SIZE, type ChunkResult, type MeshArrays, type MeshTables } from './ChunkMesher';
+import { CHUNK, inDimBounds } from './gen/ChunkGen';
+import type { MeshReply, MeshRequest } from './MeshWorker';
+import type { World } from './World';
+import { chunkKey } from './WorldRegions';
 
 export { CHUNK };
 
-// Trozos editados por el jugador que se rehacen en el acto (sin esperar al worker) en cada frame.
 const URGENT_MAX = 4;
-// Trozos pedidos al worker a la vez: pocos, para que los cercanos no esperen detrás de una cola larga.
 const MAX_JOBS = 8;
-// Si el worker deja de contestar este tiempo, se vuelve al mallado en el hilo principal.
 const WORKER_TIMEOUT = 4000;
+const MAX_TIMES = 512;
 
-interface Reply {
-  i: number;
+interface VisibleChunk {
+  cx: number;
+  cz: number;
   version: number;
-  res: ChunkResult;
-  ms: number;
 }
 
-// Dibuja el mundo por trozos de 16x16. Solo se rehacen los trozos que cambian, unos pocos por frame.
-// El mallado va en un Web Worker si el navegador lo permite. Las ediciones del jugador se mallan
-// aquí mismo para que se vean al instante, y si no hay worker todo se hace aquí como antes.
+interface Offset {
+  x: number;
+  z: number;
+  distance: number;
+}
+
 export class WorldMesh {
   readonly group = new THREE.Group();
-  // Tiempos de mallado por trozo en ms (para pruebas de rendimiento con ?debug).
   readonly stats = { times: [] as number[] };
-  private solidMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: getBlockAtlas() });
-  private waterTex = makeWaterTexture();
-  private waterMat = new THREE.MeshLambertMaterial({
+  private readonly solidMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: getBlockAtlas() });
+  private readonly waterTex = makeWaterTexture();
+  private readonly waterMat = new THREE.MeshLambertMaterial({
     vertexColors: true,
     map: this.waterTex,
     transparent: true,
     opacity: 0.72,
   });
-  private meshes: Array<THREE.Mesh[]> = [];
+  private readonly tables = buildTables();
+  private readonly scratch = new Uint8Array(PADDED_SIZE);
+  private readonly meshes = new Map<number, THREE.Mesh[]>();
+  private visible = new Map<number, VisibleChunk>();
   private dirty = new Set<number>();
-  private urgent = new Set<number>();
-  // Versión de cada trozo: sube con cada cambio. Un resultado del worker con versión vieja se tira.
-  private version = new Uint32Array(CX * CZ);
-  private tables: MeshTables;
+  private readonly urgent = new Set<number>();
+  private readonly flying = new Map<number, number>();
+  private readonly ready: MeshReply[] = [];
   private worker: Worker | null = null;
-  private flying = new Set<number>();
-  private jobs = 0;
-  private ready: Reply[] = [];
   private lastReply = 0;
-  private fx = 0;
-  private fz = 0;
-  private scratch = new Uint8Array(PADDED_SIZE);
+  private version = 0;
+  private timeIndex = 0;
+  private radius = -1;
+  private offsets: Offset[] = [];
+  private cx = NaN;
+  private cz = NaN;
 
-  constructor(private world: World) {
-    this.tables = buildTables();
-    for (let i = 0; i < CX * CZ; i++) {
-      this.meshes.push([]);
-      this.dirty.add(i);
-    }
+  constructor(private readonly world: World) {
+    this.setViewRadius(matchMedia('(pointer: coarse)').matches ? 6 : 8);
     this.worker = this.startWorker();
-    world.onChange((x, _y, z, _b, source) => {
-      if (x < 0) {
-        for (let i = 0; i < CX * CZ; i++) this.mark(i, false);
+    world.onChange((x, y, z, _b, source) => {
+      if (x === -1 && y === -1) {
+        for (const [key, entry] of this.visible) {
+          if (world.getLoadedChunk(entry.cx, entry.cz)) this.mark(key, false);
+          else this.forget(key, entry);
+        }
         return;
       }
-      // El trozo del bloque y los vecinos si está en el borde.
-      const fast = source !== 'system';
-      for (const dx of [-1, 0, 1])
-        for (const dz of [-1, 0, 1]) {
-          const ccx = Math.floor((x + dx) / CHUNK), ccz = Math.floor((z + dz) / CHUNK);
-          if (ccx >= 0 && ccx < CX && ccz >= 0 && ccz < CZ) this.mark(ccx + ccz * CX, fast);
+
+      const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+      const lx = x - cx * CHUNK, lz = z - cz * CHUNK;
+      const fast = source === 'local' || source === 'remote';
+      for (let dz = lz === 0 ? -1 : 0; dz <= (lz === CHUNK - 1 ? 1 : 0); dz++) {
+        for (let dx = lx === 0 ? -1 : 0; dx <= (lx === CHUNK - 1 ? 1 : 0); dx++) {
+          this.mark(chunkKey(cx + dx, cz + dz), fast);
         }
+      }
+    });
+    world.onChunkChange((cx, cz, loaded) => {
+      const key = chunkKey(cx, cz);
+      const entry = this.visible.get(key);
+      if (!loaded && entry) this.forget(key, entry);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) this.mark(chunkKey(cx + dx, cz + dz), false);
+      }
     });
   }
 
-  // Rehace los trozos pendientes empezando por los más cercanos al jugador.
-  update(focus: THREE.Vector3, budget = 6): void {
-    // Agua: la textura se desliza despacio (coste casi nulo, solo cambia la matriz de UV).
-    const t = performance.now() / 1000;
-    this.waterTex.offset.set(t * 0.05, Math.sin(t * 0.6) * 0.08);
-    this.fx = focus.x / CHUNK;
-    this.fz = focus.z / CHUNK;
-    // 1. Ediciones del jugador: en el acto.
-    if (this.urgent.size > 0) {
-      for (const i of this.nearest(this.urgent).slice(0, URGENT_MAX)) this.buildNow(i);
+  get viewRadius(): number {
+    return this.radius;
+  }
+
+  setViewRadius(n: number): void {
+    if (!Number.isFinite(n)) return;
+    const radius = Math.max(0, Math.min(16, Math.floor(n)));
+    if (radius === this.radius) return;
+    this.radius = radius;
+    this.cx = NaN;
+    this.offsets = [];
+    for (let z = -radius; z <= radius; z++) {
+      for (let x = -radius; x <= radius; x++) {
+        const distance = x * x + z * z;
+        if (distance <= radius * radius) this.offsets.push({ x, z, distance });
+      }
     }
-    // 2. Resultados del worker ya listos (crear la geometría es barato).
-    for (let n = 0; n < budget * 2 && this.ready.length > 0; n++) {
-      const r = this.ready.shift()!;
-      if (r.version === this.version[r.i] && !this.dirty.has(r.i)) this.apply(r.i, r.res);
-    }
-    if (this.worker && this.jobs > 0 && performance.now() - this.lastReply > WORKER_TIMEOUT) this.dropWorker();
-    if (this.dirty.size === 0) return;
-    // 3. El resto: al worker o, sin worker, unos pocos aquí por frame.
-    if (this.worker) this.pump();
-    else for (const i of this.nearest(this.dirty).slice(0, budget)) this.buildNow(i);
+    this.offsets.sort((a, b) => a.distance - b.distance);
   }
 
   get pending(): number {
-    return this.dirty.size + this.jobs + this.ready.length;
+    return this.dirty.size + this.inFlight;
   }
 
-  // Trozos pedidos al worker que aún no se han dibujado.
   get inFlight(): number {
-    return this.jobs + this.ready.length;
+    return this.flying.size + this.ready.length;
   }
 
-  private mark(i: number, fast: boolean): void {
-    this.version[i]++;
-    this.dirty.add(i);
-    if (fast) this.urgent.add(i);
-  }
+  update(focus: THREE.Vector3, budget = 6): void {
+    const now = performance.now();
+    const t = now / 1000;
+    this.waterTex.offset.set(t * 0.05, Math.sin(t * 0.6) * 0.08);
+    this.syncView(Math.floor(focus.x / CHUNK), Math.floor(focus.z / CHUNK));
 
-  private nearest(set: Set<number>): number[] {
-    const fx = this.fx, fz = this.fz;
-    const dist = (i: number) => ((i % CX) + 0.5 - fx) ** 2 + (Math.floor(i / CX) + 0.5 - fz) ** 2;
-    return [...set].sort((a, b) => dist(a) - dist(b));
-  }
+    for (let n = 0; n < URGENT_MAX && this.urgent.size > 0; n++) {
+      const first = this.urgent.values().next();
+      if (!first.done) this.buildNow(first.value);
+    }
+    for (let n = 0; n < budget * 2 && this.ready.length > 0; n++) {
+      const reply = this.ready.shift()!;
+      if (this.visible.get(reply.key)?.version === reply.version && !this.dirty.has(reply.key)) {
+        this.apply(reply.key, reply.res);
+      }
+    }
 
-  private buildNow(i: number): void {
-    this.dirty.delete(i);
-    this.urgent.delete(i);
-    const t = performance.now();
-    const res = meshChunk(copyChunk(this.world.data, i, this.scratch), i, this.tables);
-    this.stats.times.push(performance.now() - t);
-    this.apply(i, res);
-  }
+    if (this.worker && this.flying.size > 0 && now - this.lastReply > WORKER_TIMEOUT) this.dropWorker();
+    if (this.worker) {
+      this.pump();
+      return;
+    }
 
-  // Manda al worker los trozos pendientes más cercanos (los urgentes se hacen aquí).
-  private pump(): void {
-    const w = this.worker;
-    if (!w || this.jobs + this.ready.length >= MAX_JOBS || this.dirty.size === 0) return;
-    if (this.jobs === 0) this.lastReply = performance.now();
-    for (const i of this.nearest(this.dirty)) {
-      if (this.jobs + this.ready.length >= MAX_JOBS) break;
-      if (this.urgent.has(i)) continue;
-      this.dirty.delete(i);
-      this.flying.add(i);
-      this.jobs++;
-      const vox = copyChunk(this.world.data, i);
-      w.postMessage({ type: 'mesh', i, version: this.version[i], vox }, [vox.buffer]);
+    for (let n = 0; n < budget && this.dirty.size > 0; n++) {
+      const first = this.dirty.values().next();
+      if (!first.done) this.buildNow(first.value);
     }
   }
 
-  private onReply(r: Reply): void {
-    this.jobs--;
-    this.flying.delete(r.i);
-    this.lastReply = performance.now();
-    this.stats.times.push(r.ms);
-    if (r.version === this.version[r.i]) this.ready.push(r);
-    this.pump();
+  private syncView(cx: number, cz: number): void {
+    if (cx === this.cx && cz === this.cz) return;
+    this.cx = cx;
+    this.cz = cz;
+    const previous = this.visible;
+    const next = new Map<number, VisibleChunk>();
+    for (const offset of this.offsets) {
+      const x = cx + offset.x, z = cz + offset.z;
+      if (!inDimBounds(x * CHUNK, z * CHUNK)) continue;
+      const key = chunkKey(x, z);
+      next.set(key, previous.get(key) ?? { cx: x, cz: z, version: 0 });
+    }
+    for (const [key, entry] of previous) {
+      if (!next.has(key)) this.forget(key, entry);
+    }
+    this.visible = next;
+    const reordered = new Set<number>();
+    for (const key of next.keys()) {
+      if (!previous.has(key)) this.mark(key, false);
+      if (this.dirty.has(key)) reordered.add(key);
+    }
+    this.dirty = reordered;
+  }
+
+  private mark(key: number, fast: boolean): void {
+    const entry = this.visible.get(key);
+    if (!entry || !this.world.getLoadedChunk(entry.cx, entry.cz)) return;
+    entry.version = ++this.version;
+    this.dirty.add(key);
+    if (fast) this.urgent.add(key);
+  }
+
+  private forget(key: number, entry: VisibleChunk): void {
+    entry.version = ++this.version;
+    this.dirty.delete(key);
+    this.urgent.delete(key);
+    this.removeMeshes(key);
+  }
+
+  private buildNow(key: number): void {
+    this.dirty.delete(key);
+    this.urgent.delete(key);
+    const entry = this.visible.get(key);
+    if (!entry || !this.world.getLoadedChunk(entry.cx, entry.cz)) return;
+    const { cx, cz } = entry;
+    const start = performance.now();
+    const res = meshChunk(copyChunk(this.world, cx, cz, this.scratch), cx, cz, this.tables);
+    this.recordTime(performance.now() - start);
+    this.apply(key, res);
+  }
+
+  private pump(): void {
+    const worker = this.worker;
+    if (!worker || this.inFlight >= MAX_JOBS || this.dirty.size === 0) return;
+    for (const key of this.dirty) {
+      if (this.inFlight >= MAX_JOBS) break;
+      if (this.urgent.has(key) || this.flying.has(key)) continue;
+      this.dirty.delete(key);
+      const entry = this.visible.get(key);
+      if (!entry || !this.world.getLoadedChunk(entry.cx, entry.cz)) continue;
+      const { cx, cz, version } = entry;
+      const vox = copyChunk(this.world, cx, cz);
+      if (this.flying.size === 0) this.lastReply = performance.now();
+      this.flying.set(key, version);
+      const request: MeshRequest = { type: 'mesh', key, cx, cz, version, vox };
+      try {
+        worker.postMessage(request, [vox.buffer as ArrayBuffer]);
+      } catch {
+        this.dropWorker();
+        break;
+      }
+    }
   }
 
   private startWorker(): Worker | null {
     if (typeof Worker === 'undefined') return null;
+    let worker: Worker | undefined;
     try {
-      const w = new Worker(new URL('./MeshWorker.ts', import.meta.url), { type: 'module' });
-      w.onmessage = (e: MessageEvent<Reply>) => this.onReply(e.data);
-      w.onerror = () => this.dropWorker();
-      w.onmessageerror = () => this.dropWorker();
-      w.postMessage({ type: 'init', tables: this.tables });
-      return w;
+      const instance = new Worker(new URL('./MeshWorker.ts', import.meta.url), { type: 'module' });
+      worker = instance;
+      instance.onmessage = ({ data }: MessageEvent<MeshReply>) => {
+        if (this.worker !== instance || this.flying.get(data.key) !== data.version) return;
+        this.flying.delete(data.key);
+        this.lastReply = performance.now();
+        this.recordTime(data.ms);
+        if (this.visible.get(data.key)?.version === data.version) this.ready.push(data);
+      };
+      const failed = () => {
+        if (this.worker === instance) this.dropWorker();
+      };
+      instance.onerror = failed;
+      instance.onmessageerror = failed;
+      const request: MeshRequest = { type: 'init', tables: this.tables };
+      instance.postMessage(request);
+      return instance;
     } catch {
+      worker?.terminate();
       return null;
     }
   }
 
-  // El worker ha fallado: lo que tenía pendiente vuelve a la cola y se malla aquí.
   private dropWorker(): void {
     this.worker?.terminate();
     this.worker = null;
-    for (const i of this.flying) this.mark(i, false);
+    for (const [key, version] of this.flying) {
+      if (this.visible.get(key)?.version === version) this.mark(key, false);
+    }
     this.flying.clear();
-    this.jobs = 0;
   }
 
-  private apply(i: number, res: ChunkResult): void {
-    for (const m of this.meshes[i]) {
-      m.geometry.dispose();
-      this.group.remove(m);
+  private recordTime(ms: number): void {
+    this.stats.times[this.timeIndex] = ms;
+    this.timeIndex = (this.timeIndex + 1) % MAX_TIMES;
+  }
+
+  private removeMeshes(key: number): void {
+    const meshes = this.meshes.get(key);
+    if (!meshes) return;
+    for (const mesh of meshes) {
+      this.group.remove(mesh);
+      mesh.geometry.dispose();
     }
-    this.meshes[i] = [];
-    for (const [data, mat] of [[res.solid, this.solidMat], [res.water, this.waterMat]] as const) {
+    this.meshes.delete(key);
+  }
+
+  private apply(key: number, res: ChunkResult): void {
+    const entry = this.visible.get(key);
+    if (!entry) return;
+    this.removeMeshes(key);
+    const meshes: THREE.Mesh[] = [];
+    for (const [data, material] of [[res.solid, this.solidMat], [res.water, this.waterMat]] as const) {
       if (!data) continue;
-      const mesh = new THREE.Mesh(toGeometry(data), mat);
-      if (mat === this.waterMat) mesh.renderOrder = 1;
+      const mesh = new THREE.Mesh(toGeometry(data), material);
+      mesh.position.set(entry.cx * CHUNK, 0, entry.cz * CHUNK);
+      if (material === this.waterMat) mesh.renderOrder = 1;
       this.group.add(mesh);
-      this.meshes[i].push(mesh);
+      meshes.push(mesh);
     }
+    if (meshes.length > 0) this.meshes.set(key, meshes);
   }
 }
 
@@ -200,7 +295,6 @@ function toGeometry(m: MeshArrays): THREE.BufferGeometry {
   return g;
 }
 
-// Tablas por tipo de bloque para el mallador (colores en el mismo espacio que antes: THREE.Color).
 function buildTables(): MeshTables {
   const opaque = new Uint8Array(256), skip = new Uint8Array(256), hasTile = new Uint8Array(256 * 3);
   const color = new Float32Array(256 * 3), tile = new Float32Array(256 * 3 * 4);
@@ -213,11 +307,11 @@ function buildTables(): MeshTables {
     skip[b] = b === Block.Air || isCropBlock(b) ? 1 : 0;
     c.set(info.color);
     color.set([c.r, c.g, c.b], b * 3);
-    for (const k of [0, 1, 2] as const) {
-      const t = tileFor(b, k);
+    for (const kind of [0, 1, 2] as const) {
+      const t = tileFor(b, kind);
       if (t === Tile.Flat) continue;
-      hasTile[b * 3 + k] = 1;
-      tile.set(tileUV(t), (b * 3 + k) * 4);
+      hasTile[b * 3 + kind] = 1;
+      tile.set(tileUV(t), (b * 3 + kind) * 4);
     }
   }
   return { opaque, skip, color, tile, hasTile };

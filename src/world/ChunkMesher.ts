@@ -1,30 +1,19 @@
-// Mallado de un trozo de 16x16 sin Three.js: lo usan el hilo principal (respaldo y ediciones)
-// y el Web Worker (MeshWorker.ts). Solo trabaja con arrays tipados para ir rápido y poder
-// pasar el resultado entre hilos sin copiarlo.
-import { SIZE_X, SIZE_Z, HEIGHT } from './World';
 import { Block } from './blocks';
+import { CHUNK, WORLD_HEIGHT, chunkIndex } from './gen/ChunkGen';
+import type { World } from './World';
 
-export const CHUNK = 16;
-export const CX = Math.ceil(SIZE_X / CHUNK);
-export const CZ = Math.ceil(SIZE_Z / CHUNK);
+export { CHUNK };
 
-// Bloques del trozo con un borde de 1 bloque alrededor (y una capa extra abajo y arriba).
-const PX = CHUNK + 2;
-const PZ = CHUNK + 2;
-const PY = HEIGHT + 2;
-const SLAB = PX * PZ;
-export const PADDED_SIZE = SLAB * PY;
+const WIDTH = CHUNK + 2;
+const SLAB = WIDTH * WIDTH;
+export const PADDED_SIZE = SLAB * (WORLD_HEIGHT + 2);
 
-const WATER = Block.Water;
-const STONE = Block.Stone; // lo que hay bajo el mundo
-
-// Datos por tipo de bloque que necesita el mallador. Se calculan una vez en el hilo principal.
 export interface MeshTables {
-  opaque: Uint8Array; // 1 si tapa las caras vecinas
-  skip: Uint8Array; // 1 si no se dibuja aquí (aire y cultivos)
-  color: Float32Array; // r, g, b por bloque
-  tile: Float32Array; // por bloque y tipo de cara (arriba, abajo, lado): u0, v0, u1, v1
-  hasTile: Uint8Array; // por bloque y tipo de cara: 1 si lleva casilla del atlas
+  opaque: Uint8Array;
+  skip: Uint8Array;
+  color: Float32Array;
+  tile: Float32Array;
+  hasTile: Uint8Array;
 }
 
 export interface MeshArrays {
@@ -40,208 +29,206 @@ export interface ChunkResult {
   water: MeshArrays | null;
 }
 
-interface Face {
-  n: [number, number, number];
-  c: number[][];
-  shade: number;
-  kind: 0 | 1 | 2; // 0 arriba, 1 abajo, 2 lado
-  uv: Array<[number, number]>;
-  ao: number[][][];
-}
+type Vector = [number, number, number];
 
-// Caras del cubo: normal, 4 esquinas y sombreado fijo (arriba claro, abajo oscuro).
-const RAW: Array<{ n: [number, number, number]; c: number[][]; shade: number }> = [
-  { n: [1, 0, 0], c: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], shade: 0.8 },
-  { n: [-1, 0, 0], c: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], shade: 0.8 },
-  { n: [0, 1, 0], c: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], shade: 1 },
-  { n: [0, -1, 0], c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], shade: 0.5 },
-  { n: [0, 0, 1], c: [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]], shade: 0.7 },
-  { n: [0, 0, -1], c: [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]], shade: 0.7 },
+const RAW: Array<{ normal: Vector; corners: Vector[]; shade: number }> = [
+  { normal: [1, 0, 0], corners: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], shade: 0.8 },
+  { normal: [-1, 0, 0], corners: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], shade: 0.8 },
+  { normal: [0, 1, 0], corners: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], shade: 1 },
+  { normal: [0, -1, 0], corners: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], shade: 0.5 },
+  { normal: [0, 0, 1], corners: [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]], shade: 0.7 },
+  { normal: [0, 0, -1], corners: [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]], shade: 0.7 },
 ];
 
-const off = (d: number[]) => d[0] + d[2] * PX + d[1] * SLAB;
-
-const FACES = RAW.map((f) => {
-  const axis = f.n[0] !== 0 ? 0 : f.n[1] !== 0 ? 1 : 2;
-  const [ta, tb] = axis === 0 ? [2, 1] : axis === 1 ? [0, 2] : [0, 1];
-  const kind: 0 | 1 | 2 = axis !== 1 ? 2 : f.n[1] > 0 ? 0 : 1;
-  const uv = f.c.map((c) => [c[ta], c[tb]] as [number, number]);
-  const ao = f.c.map((c) => {
-    const da = c[ta] === 1 ? 1 : -1, db = c[tb] === 1 ? 1 : -1;
-    const s1 = [...f.n], s2 = [...f.n], d = [...f.n];
-    s1[ta] += da;
-    s2[tb] += db;
-    d[ta] += da;
-    d[tb] += db;
-    return [s1, s2, d];
+const offset = (v: Vector): number => v[0] + v[2] * WIDTH + v[1] * SLAB;
+const FACES = RAW.map((face) => {
+  const { normal, corners } = face;
+  const axis = normal[0] !== 0 ? 0 : normal[1] !== 0 ? 1 : 2;
+  const [a, b] = axis === 0 ? [2, 1] : axis === 1 ? [0, 2] : [0, 1];
+  const kind = axis !== 1 ? 2 : normal[1] > 0 ? 0 : 1;
+  const uv = corners.map((corner) => [corner[a], corner[b]]);
+  const ao = corners.map((corner) => {
+    const sideA = (corner[a] ? 1 : -1) * offsetAxis(a);
+    const sideB = (corner[b] ? 1 : -1) * offsetAxis(b);
+    const n = offset(normal);
+    return [n + sideA, n + sideB, n + sideA + sideB];
   });
-  const face: Face = { ...f, kind, uv, ao };
-  // Desplazamientos ya calculados dentro del volumen con borde.
-  return { ...face, nOff: off(f.n), aoOff: ao.map((a) => a.map(off)) };
+  return { ...face, kind, uv, ao, neighbor: offset(normal) };
 });
 
-// Brillo según cuántas vecinas tapan la esquina (0 = muy tapada).
+function offsetAxis(axis: number): number {
+  return axis === 0 ? 1 : axis === 1 ? SLAB : WIDTH;
+}
+
 const AO_LEVEL = [0.55, 0.72, 0.86, 1];
 
-// Copia los bloques del trozo i (más el borde) desde el array del mundo.
-export function copyChunk(data: Uint8Array, i: number, out = new Uint8Array(PADDED_SIZE)): Uint8Array {
-  const x0 = (i % CX) * CHUNK, z0 = Math.floor(i / CX) * CHUNK;
-  out.fill(0);
-  // Capa de debajo del mundo: piedra (como World.get con y < 0).
-  out.fill(STONE, 0, SLAB);
-  const xa = Math.max(0, x0 - 1), xb = Math.min(SIZE_X, x0 + CHUNK + 1);
-  for (let y = 0; y < HEIGHT; y++)
-    for (let pz = 0; pz < PZ; pz++) {
-      const z = z0 - 1 + pz;
-      if (z < 0 || z >= SIZE_Z) continue;
-      const src = z * SIZE_X + y * SIZE_X * SIZE_Z;
-      out.set(data.subarray(src + xa, src + xb), (y + 1) * SLAB + pz * PX + (xa - (x0 - 1)));
+// El borde incluye las diagonales que necesita la oclusión ambiental.
+export function copyChunk(world: World, cx: number, cz: number, out = new Uint8Array(PADDED_SIZE)): Uint8Array {
+  out.fill(Block.Air);
+  out.fill(Block.Stone, 0, SLAB);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const src = world.getLoadedChunk(cx + dx, cz + dz);
+      if (!src) continue;
+      const sx = dx < 0 ? CHUNK - 1 : 0;
+      const sz = dz < 0 ? CHUNK - 1 : 0;
+      const px = dx < 0 ? 0 : dx > 0 ? CHUNK + 1 : 1;
+      const pz = dz < 0 ? 0 : dz > 0 ? CHUNK + 1 : 1;
+      const width = dx === 0 ? CHUNK : 1;
+      const depth = dz === 0 ? CHUNK : 1;
+      for (let y = 0; y < WORLD_HEIGHT; y++) {
+        for (let z = 0; z < depth; z++) {
+          const from = chunkIndex(sx, y, sz + z);
+          const to = (y + 1) * SLAB + (pz + z) * WIDTH + px;
+          for (let x = 0; x < width; x++) out[to + x] = src[from + x];
+        }
+      }
     }
+  }
   return out;
 }
 
-// Búfer que crece al doble cuando se llena.
 class Grow {
   a = new Float32Array(4096);
   n = 0;
-  reserve(k: number): void {
-    if (this.n + k <= this.a.length) return;
-    let len = this.a.length * 2;
-    while (len < this.n + k) len *= 2;
-    const b = new Float32Array(len);
-    b.set(this.a.subarray(0, this.n));
-    this.a = b;
+
+  reserve(size: number): void {
+    if (this.n + size <= this.a.length) return;
+    const next = new Float32Array(Math.max(this.a.length * 2, this.n + size));
+    next.set(this.a.subarray(0, this.n));
+    this.a = next;
   }
 }
 
-class Buf {
-  pos = new Grow();
-  nor = new Grow();
-  col = new Grow();
-  uv = new Grow();
+class Buffer {
+  readonly pos = new Grow();
+  readonly nor = new Grow();
+  readonly col = new Grow();
+  readonly uv = new Grow();
   idx = new Uint32Array(4096);
   ni = 0;
   verts = 0;
+
   reset(): void {
     this.pos.n = this.nor.n = this.col.n = this.uv.n = 0;
-    this.ni = 0;
-    this.verts = 0;
+    this.ni = this.verts = 0;
   }
-  quad(): void {
+
+  reserveQuad(): void {
     this.pos.reserve(12);
     this.nor.reserve(12);
     this.col.reserve(12);
     this.uv.reserve(8);
-    if (this.ni + 6 > this.idx.length) {
-      const b = new Uint32Array(this.idx.length * 2);
-      b.set(this.idx);
-      this.idx = b;
-    }
+    if (this.ni + 6 <= this.idx.length) return;
+    const next = new Uint32Array(this.idx.length * 2);
+    next.set(this.idx);
+    this.idx = next;
   }
+
   take(): MeshArrays | null {
     if (this.ni === 0) return null;
-    const idx = this.verts > 65535 ? this.idx.slice(0, this.ni) : Uint16Array.from(this.idx.subarray(0, this.ni));
+    const indices = this.idx.subarray(0, this.ni);
     return {
       pos: this.pos.a.slice(0, this.pos.n),
       nor: this.nor.a.slice(0, this.nor.n),
       col: this.col.a.slice(0, this.col.n),
       uv: this.uv.a.slice(0, this.uv.n),
-      idx,
+      idx: this.verts <= 65536 ? Uint16Array.from(indices) : indices.slice(),
     };
   }
 }
 
-const solidBuf = new Buf();
-const waterBuf = new Buf();
-const bright = [1, 1, 1, 1];
+const solidBuffer = new Buffer();
+const waterBuffer = new Buffer();
+const brightness = new Float32Array(4);
 
-// Malla el trozo i a partir de sus bloques con borde (copyChunk).
-export function meshChunk(vox: Uint8Array, i: number, t: MeshTables): ChunkResult {
-  const x0 = (i % CX) * CHUNK, z0 = Math.floor(i / CX) * CHUNK;
-  const xEnd = Math.min(CHUNK, SIZE_X - x0), zEnd = Math.min(CHUNK, SIZE_Z - z0);
-  const { opaque, skip, color, tile, hasTile } = t;
-  solidBuf.reset();
-  waterBuf.reset();
-  for (let ly = 0; ly < HEIGHT; ly++)
-    for (let lz = 0; lz < zEnd; lz++)
-      for (let lx = 0; lx < xEnd; lx++) {
-        const p = lx + 1 + (lz + 1) * PX + (ly + 1) * SLAB;
-        const b = vox[p];
-        if (skip[b]) continue;
-        const x = x0 + lx, y = ly, z = z0 + lz;
-        const isWater = b === WATER;
-        const out = isWater ? waterBuf : solidBuf;
-        // Variación de tono por bloque para que no se vea plano.
-        const v = 0.9 + ((((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & 255) / 255) * 0.15;
-        for (const f of FACES) {
-          if (y + f.n[1] < 0) continue;
-          const n = vox[p + f.nOff];
-          if (isWater ? n !== 0 : opaque[n]) continue;
-          out.quad();
+// Las posiciones son locales y las UV del agua usan coordenadas de mundo.
+export function meshChunk(vox: Uint8Array, cx: number, cz: number, tables: MeshTables): ChunkResult {
+  const x0 = cx * CHUNK, z0 = cz * CHUNK;
+  const { opaque, skip, color, tile, hasTile } = tables;
+  solidBuffer.reset();
+  waterBuffer.reset();
+
+  for (let y = 0; y < WORLD_HEIGHT; y++) {
+    for (let z = 0; z < CHUNK; z++) {
+      let p = (y + 1) * SLAB + (z + 1) * WIDTH + 1;
+      for (let x = 0; x < CHUNK; x++, p++) {
+        const block = vox[p];
+        if (skip[block]) continue;
+        const water = block === Block.Water;
+        const out = water ? waterBuffer : solidBuffer;
+        const wx = x0 + x, wz = z0 + z;
+        const variation = 0.9 + ((((wx * 73856093) ^ (y * 19349663) ^ (wz * 83492791)) & 255) / 255) * 0.15;
+
+        for (const face of FACES) {
+          const { normal, corners, ao, kind } = face;
+          if (y + normal[1] < 0) continue;
+          const neighbor = vox[p + face.neighbor];
+          if (water ? neighbor !== Block.Air : opaque[neighbor]) continue;
+
+          out.reserveQuad();
           const start = out.verts;
-          const k = f.shade * v;
-          const tk = (b * 3 + f.kind) * 4;
-          const textured = hasTile[b * 3 + f.kind] === 1;
-          // Oclusión ambiental: 3 vecinas por esquina (el agua no la lleva).
-          for (let c = 0; c < 4; c++) {
-            if (isWater) {
-              bright[c] = 1;
-              continue;
+          const shade = face.shade * variation;
+          const tileId = block * 3 + kind;
+          const atlas = hasTile[tileId] === 1;
+          const ti = tileId * 4;
+          const { pos, nor, col, uv } = out;
+
+          for (let i = 0; i < 4; i++) {
+            const corner = corners[i];
+            let light = 1;
+            if (!water) {
+              const offsets = ao[i];
+              const a = opaque[vox[p + offsets[0]]], b = opaque[vox[p + offsets[1]]];
+              light = AO_LEVEL[a && b ? 0 : 3 - a - b - opaque[vox[p + offsets[2]]]];
             }
-            const ao = f.aoOff[c];
-            const a = opaque[vox[p + ao[0]]], e = opaque[vox[p + ao[1]]];
-            const level = a && e ? 0 : 3 - a - e - opaque[vox[p + ao[2]]];
-            bright[c] = AO_LEVEL[level];
-          }
-          const pos = out.pos, nor = out.nor, col = out.col, uv = out.uv;
-          for (let c = 0; c < 4; c++) {
-            const cc = f.c[c];
-            pos.a[pos.n++] = x + cc[0];
-            pos.a[pos.n++] = y + cc[1] - (isWater && cc[1] === 1 ? 0.1 : 0);
-            pos.a[pos.n++] = z + cc[2];
-            nor.a[nor.n++] = f.n[0];
-            nor.a[nor.n++] = f.n[1];
-            nor.a[nor.n++] = f.n[2];
-            const kk = k * bright[c];
-            if (isWater) {
-              // Coordenadas de mundo para que la textura del agua sea continua.
-              if (f.kind === 2) {
-                uv.a[uv.n++] = f.n[0] !== 0 ? z + cc[2] : x + cc[0];
-                uv.a[uv.n++] = y + cc[1];
-              } else {
-                uv.a[uv.n++] = x + cc[0];
-                uv.a[uv.n++] = z + cc[2];
-              }
-              col.a[col.n++] = kk;
-              col.a[col.n++] = kk;
-              col.a[col.n++] = kk;
-            } else if (textured) {
-              const [u, vv] = f.uv[c];
-              uv.a[uv.n++] = tile[tk] + (tile[tk + 2] - tile[tk]) * u;
-              uv.a[uv.n++] = tile[tk + 1] + (tile[tk + 3] - tile[tk + 1]) * vv;
-              col.a[col.n++] = kk;
-              col.a[col.n++] = kk;
-              col.a[col.n++] = kk;
+            brightness[i] = light;
+            pos.a[pos.n++] = x + corner[0];
+            pos.a[pos.n++] = y + corner[1] - (water && corner[1] ? 0.1 : 0);
+            pos.a[pos.n++] = z + corner[2];
+            nor.a[nor.n++] = normal[0];
+            nor.a[nor.n++] = normal[1];
+            nor.a[nor.n++] = normal[2];
+
+            const k = shade * light;
+            if (water) {
+              uv.a[uv.n++] = kind === 2 && normal[0] !== 0 ? wz + corner[2] : wx + corner[0];
+              uv.a[uv.n++] = kind === 2 ? y + corner[1] : wz + corner[2];
+            } else if (atlas) {
+              const [u, v] = face.uv[i];
+              uv.a[uv.n++] = tile[ti] + (tile[ti + 2] - tile[ti]) * u;
+              uv.a[uv.n++] = tile[ti + 1] + (tile[ti + 3] - tile[ti + 1]) * v;
             } else {
-              // Bloque sin textura: casilla blanca del atlas y color plano de BLOCKS.
               uv.a[uv.n++] = 1 / 256;
               uv.a[uv.n++] = 1 - 1 / 256;
-              col.a[col.n++] = color[b * 3] * kk;
-              col.a[col.n++] = color[b * 3 + 1] * kk;
-              col.a[col.n++] = color[b * 3 + 2] * kk;
             }
+
+            const ci = block * 3;
+            col.a[col.n++] = water || atlas ? k : color[ci] * k;
+            col.a[col.n++] = water || atlas ? k : color[ci + 1] * k;
+            col.a[col.n++] = water || atlas ? k : color[ci + 2] * k;
+          }
+
+          const ix = out.idx;
+          if (brightness[0] + brightness[2] >= brightness[1] + brightness[3]) {
+            ix[out.ni++] = start;
+            ix[out.ni++] = start + 1;
+            ix[out.ni++] = start + 2;
+            ix[out.ni++] = start;
+            ix[out.ni++] = start + 2;
+            ix[out.ni++] = start + 3;
+          } else {
+            ix[out.ni++] = start + 1;
+            ix[out.ni++] = start + 2;
+            ix[out.ni++] = start + 3;
+            ix[out.ni++] = start + 1;
+            ix[out.ni++] = start + 3;
+            ix[out.ni++] = start;
           }
           out.verts += 4;
-          const ix = out.idx;
-          // Diagonal elegida según la oclusión para que la sombra no salga torcida.
-          if (bright[0] + bright[2] >= bright[1] + bright[3]) {
-            ix[out.ni++] = start; ix[out.ni++] = start + 1; ix[out.ni++] = start + 2;
-            ix[out.ni++] = start; ix[out.ni++] = start + 2; ix[out.ni++] = start + 3;
-          } else {
-            ix[out.ni++] = start + 1; ix[out.ni++] = start + 2; ix[out.ni++] = start + 3;
-            ix[out.ni++] = start + 1; ix[out.ni++] = start + 3; ix[out.ni++] = start;
-          }
         }
       }
-  return { solid: solidBuf.take(), water: waterBuf.take() };
+    }
+  }
+  return { solid: solidBuffer.take(), water: waterBuffer.take() };
 }

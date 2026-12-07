@@ -580,7 +580,7 @@ export function buildStructures(ctx: GameContext, seed: number): StructuresResul
   }
 
   // Reconstrucción única de la malla del mundo tras colocar todas las estructuras.
-  ctx.world.loadData(ctx.world.data);
+  ctx.world.notifyAll();
 
   return { treasures, spawnPoints };
 }

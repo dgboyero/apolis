@@ -1,4 +1,4 @@
-import { isCrop, voxelPosition } from '../farming/Farming';
+import { isCrop, voxelIndex, voxelPosition } from '../farming/Farming';
 import type { GameContext } from '../game/GameContext';
 import { Block } from '../world/blocks';
 import { qualityId } from '../granja/items';
@@ -151,7 +151,7 @@ export class Crops {
 
   constructor(private readonly ctx: GameContext) {
     ctx.world.onChange((x, y, z, block) => {
-      if (x < 0) return;
+      if (y < 0) return;
       if (!isCrop(block)) this.plots.delete(this.key(x, y, z));
     });
 
@@ -219,18 +219,18 @@ export class Crops {
   // Avanza el crecimiento según los días de cada cultivo y seca la tierra regada.
   onNewDay(): void {
     const world = this.ctx.world;
-    const data = world.data;
     const wetIndices: number[] = [];
     const cropIndices: number[] = [];
 
     const sprinklers: number[] = [];
     const season = seasonOf(this.ctx.dayNight.day - 1);
-    for (let i = 0; i < data.length; i++) {
-      const b = data[i] as Block;
+    // Solo los trozos cargados (lo lejano se queda como estaba hasta que vuelvas).
+    world.forEachBlock((b) => b === Block.WetFarmland || b === Block.Sprinkler || isCrop(b), (x, y, z, b) => {
+      const i = voxelIndex(x, y, z);
       if (b === Block.WetFarmland) wetIndices.push(i);
-      else if (isCrop(b)) cropIndices.push(i);
       else if (b === Block.Sprinkler) sprinklers.push(i);
-    }
+      else cropIndices.push(i);
+    });
 
     for (const index of cropIndices) {
       const [x, y, z] = voxelPosition(index);

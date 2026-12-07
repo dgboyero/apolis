@@ -186,7 +186,7 @@ export class Village {
     this.buildShopStall(VILLAGE_ORIGIN_X + 11, VILLAGE_ORIGIN_Z + 15);
     this.buildSecretCave();
 
-    world.loadData(world.data);
+    world.notifyAll();
   }
 
   update(_dt: number): void {

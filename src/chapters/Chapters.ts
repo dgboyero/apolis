@@ -145,7 +145,7 @@ export class Chapters {
       return new THREE.Vector3(px + 0.5, sy, sz + 0.5);
     });
     // Aviso único de «todo el mundo cambió» para rehacer la malla.
-    world.loadData(world.data.slice());
+    world.notifyAll();
     this.makeSurfaces();
   }
 

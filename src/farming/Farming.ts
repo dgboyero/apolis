@@ -1,5 +1,5 @@
 import { Block } from '../world/blocks';
-import { SIZE_X, SIZE_Z, type World } from '../world/World';
+import type { World } from '../world/World';
 
 type Position = [number, number, number];
 type CropBlock = Block.CropSeed | Block.CropSprout | Block.CropRipe;
@@ -9,13 +9,15 @@ export function isCrop(block: Block): block is CropBlock {
   return block === Block.CropSeed || block === Block.CropSprout || block === Block.CropRipe;
 }
 
+// Clave numérica de un bloque, válida para coordenadas negativas y para las dimensiones lejanas.
 export function voxelIndex(x: number, y: number, z: number): number {
-  return x + SIZE_X * (z + SIZE_Z * y);
+  return ((x + 1024) * 4096 + (z + 2048)) * 64 + y;
 }
 
 export function voxelPosition(index: number): Position {
-  const row = Math.floor(index / SIZE_X);
-  return [index % SIZE_X, Math.floor(row / SIZE_Z), row % SIZE_Z];
+  const y = index % 64;
+  const col = Math.floor(index / 64);
+  return [Math.floor(col / 4096) - 1024, y, (col % 4096) - 2048];
 }
 
 export class Farming {
@@ -23,13 +25,11 @@ export class Farming {
   private readonly wetSoil = new Set<number>();
 
   constructor(private readonly world: World) {
-    world.data.forEach((value, index) => {
-      if (isCrop(value as Block)) this.crops.add(index);
-    });
+    world.forEachBlock(isCrop, (x, y, z) => this.crops.add(voxelIndex(x, y, z)));
     this.loadWetSoil();
 
     world.onChange((x, y, z, block) => {
-      if (x < 0) return;
+      if (y < 0) return;
       const index = voxelIndex(x, y, z);
 
       if (isCrop(block)) this.crops.add(index);
@@ -114,11 +114,6 @@ export class Farming {
 
   private loadWetSoil(): void {
     this.wetSoil.clear();
-    const data = this.world.data;
-    let index = data.indexOf(Block.WetFarmland);
-    while (index !== -1) {
-      this.wetSoil.add(index);
-      index = data.indexOf(Block.WetFarmland, index + 1);
-    }
+    this.world.forEachBlock((b) => b === Block.WetFarmland, (x, y, z) => this.wetSoil.add(voxelIndex(x, y, z)));
   }
 }

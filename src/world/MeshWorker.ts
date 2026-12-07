@@ -1,26 +1,31 @@
-// Web Worker de mallado: recibe los bloques de un trozo (con borde) y devuelve sus arrays.
-// El hilo principal solo tiene que crear la BufferGeometry, así no se atasca al cargar el mundo.
-import { meshChunk, type MeshArrays, type MeshTables } from './ChunkMesher';
+import { meshChunk, type ChunkResult, type MeshArrays, type MeshTables } from './ChunkMesher';
 
-type In = { type: 'init'; tables: MeshTables } | { type: 'mesh'; i: number; version: number; vox: Uint8Array };
+export type MeshRequest =
+  | { type: 'init'; tables: MeshTables }
+  | { type: 'mesh'; key: number; cx: number; cz: number; version: number; vox: Uint8Array };
 
-let tables: MeshTables | null = null;
+export interface MeshReply {
+  key: number;
+  version: number;
+  res: ChunkResult;
+  ms: number;
+}
 
-const buffers = (m: MeshArrays | null): ArrayBuffer[] =>
-  m ? [m.pos.buffer, m.nor.buffer, m.col.buffer, m.uv.buffer, m.idx.buffer] as ArrayBuffer[] : [];
+let tables: MeshTables | undefined;
 
-self.onmessage = (e: MessageEvent<In>) => {
-  const msg = e.data;
-  if (msg.type === 'init') {
-    tables = msg.tables;
+function buffers(mesh: MeshArrays | null): ArrayBuffer[] {
+  if (!mesh) return [];
+  return [mesh.pos.buffer, mesh.nor.buffer, mesh.col.buffer, mesh.uv.buffer, mesh.idx.buffer] as ArrayBuffer[];
+}
+
+self.onmessage = ({ data }: MessageEvent<MeshRequest>) => {
+  if (data.type === 'init') {
+    tables = data.tables;
     return;
   }
   if (!tables) return;
-  const t = performance.now();
-  const res = meshChunk(msg.vox, msg.i, tables);
-  const ms = performance.now() - t;
-  (self as unknown as Worker).postMessage(
-    { i: msg.i, version: msg.version, res, ms },
-    [...buffers(res.solid), ...buffers(res.water)],
-  );
+  const start = performance.now();
+  const res = meshChunk(data.vox, data.cx, data.cz, tables);
+  const reply: MeshReply = { key: data.key, version: data.version, res, ms: performance.now() - start };
+  (self as unknown as Worker).postMessage(reply, [...buffers(res.solid), ...buffers(res.water)]);
 };

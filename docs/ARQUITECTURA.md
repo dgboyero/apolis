@@ -50,3 +50,10 @@ Riesgos: algunas redes móviles bloquean la conexión directa (hace falta un ser
 - Las posiciones para el mapa viajan por el canal de juego (WebRTC o relé), no se escriben aparte en la base de datos para no gastar el cupo gratuito.
 - Reglas: firestore.rules y database.rules.json (pasos para la consola en projects/apolis/work/FIREBASE-PASOS.md del workspace).
 - Pruebas: npm test (diferencias y compresión). Emuladores: tools con Java portátil, `firebase emulators:start` y la URL con ?prueba&emu&fakeuser=correo (cuenta de mentira solo contra los emuladores), ?relay fuerza el relé.
+
+## v0.9 «Mundos»: mundo por zonas y dimensiones
+- Contrato en src/world/gen/ChunkGen.ts. World es un almacén de trozos de 16 x 64 x 16 (Map por clave de trozo) que genera bajo demanda con el generador de su banda y descarga lo lejano (keepAround y prefetch desde main). Los trozos del núcleo 0..255 y los tocados en la base no se descargan.
+- Mundo principal de 1024 x 1024 (x y z de -384 a 640) con biomas (gen/Overworld.ts) y estructuras por plantillas (gen/Templates.ts y gen/Structures.ts, rejilla de 96 bloques). Dimensiones en bandas lejanas en x = d * 8192 (gen/Dimensions.ts): Fuego, Hielo, Islas del Cielo, Mundo Dulce y Mundo Sombrío. Portales en src/dims/.
+- Base y diferencia: aldea, estructuras antiguas, temporada y portales de capítulos se construyen entre world.beginBaseline() y endBaseline(), igual en anfitrión e invitado. Solo se guarda y se envía world.exportDiff() (cambios del jugador). Ranura 'mundo1024', las antiguas no se tocan.
+- Aviso global de los listeners de World: y = -1 (antes x < 0, que ahora puede ser una coordenada válida).
+- voxelIndex de src/farming/Farming.ts admite coordenadas negativas y bandas lejanas.

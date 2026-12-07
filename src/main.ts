@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { World, SIZE_X, SIZE_Z } from './world/World';
 import { WorldMesh } from './world/WorldMesh';
+import { gensFor, currentGens } from './world/gen/WorldGens';
+import { WorldHooks } from './world/WorldHooks';
+import { DimensionAtmosphere, DimensionManager } from './dims/DimensionManager';
 import { Clouds } from './render/Clouds';
 import { AutoQuality } from './render/AutoQuality';
 import { Block, PLACEABLE } from './world/blocks';
@@ -40,7 +43,7 @@ import { ShippingBin } from './farm2/ShippingBin';
 import { GameAudio, type SurfaceType } from './audio/Audio';
 import { Chapters, loadProgress, saveProgress, type ChapterChoice } from './chapters/Chapters';
 import {
-  buildStructures, restoreStructures, serializeStructures, spawnPoints, treasures as treasureList,
+  buildStructures, serializeStructures, spawnPoints, treasures as treasureList,
   type StructuresSave,
 } from './structures/Structures';
 import { Treasures } from './structures/Treasures';
@@ -74,7 +77,9 @@ scene.add(sun);
 
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 130);
 
-const world = new World(Date.now() % 100000);
+const firstSeed = Date.now() % 100000;
+// v0.9: mundo por zonas (1024 x 1024 con biomas y estructuras) y dimensiones en bandas lejanas.
+const world = new World(firstSeed, gensFor(firstSeed));
 const worldMesh = new WorldMesh(world);
 scene.add(worldMesh.group);
 const clouds = new Clouds();
@@ -202,34 +207,38 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     structures?: unknown; seasonal?: unknown; portals?: unknown; village?: unknown; animals?: unknown; chests?: unknown;
   } | null) : null;
   const shop = new Shop(ctx);
-  const village = new Village(ctx, (id) => shop.open(id), guest ? meta?.village : extras.village);
-  // Estructuras: se construyen una sola vez por mundo. Al cargar se recuperan sus posiciones.
-  // En partida de un amigo no se construye nada (el mundo es suyo).
-  let structures: StructuresSave | null = null;
-  const guestStructures = !!meta && restoreStructures(ctx, meta.structures);
-  if (!guest) {
-    if (!restoreStructures(ctx, extras.structures)) buildStructures(ctx, gameSeed);
-    // Zonas de Navidad, Halloween y Reyes: una vez por mundo (también en partidas de v0.4).
-    if (!extras.seasonal) buildSeasonal(ctx, gameSeed);
-    structures = serializeStructures(ctx);
+  // v0.9: aldea, estructuras, temporada y portales de capítulos son la «base» del mundo: se rehacen
+  // igual con la semilla en el anfitrión y en el invitado, y solo se guardan o envían los cambios del jugador.
+  let village: Village;
+  let chapters: Chapters;
+  world.beginBaseline();
+  try {
+    village = new Village(ctx, (id) => shop.open(id), guest ? meta?.village : extras.village);
+    buildStructures(ctx, gameSeed);
+    buildSeasonal(ctx, gameSeed);
+    chapters = new Chapters(ctx, (choice) => void playChapter(choice));
+    chapters.build();
+  } finally {
+    world.endBaseline();
   }
+  const structures: StructuresSave | null = guest ? null : serializeStructures(ctx);
   const g: Game = {
     village,
     shop,
     structures,
-    treasures: guest && !guestStructures ? null : new Treasures(ctx, treasureList),
-    helpers: guest && !guestStructures ? null : new Helpers(ctx, spawnPoints),
-    bosses: guest && !guestStructures ? null : new Bosses(ctx, spawnPoints),
+    treasures: new Treasures(ctx, treasureList),
+    helpers: new Helpers(ctx, spawnPoints),
+    bosses: new Bosses(ctx, [...spawnPoints, ...currentGens(gameSeed).dims.bossSpawns().map((b) => ({ pos: new THREE.Vector3(b.x, b.y, b.z), kind: 'boss' as const }))]),
     family: new Family(ctx),
     crafting: new Crafting(ctx, (block) => hotbar.select(PLACEABLE.indexOf(block))),
     monsters: new Monsters(ctx),
     dragon: new ZombieDragon(ctx),
     season: new SeasonEvents(ctx),
-    seasonal: guest && !meta?.seasonal ? null : new SeasonalCharacters(ctx),
+    seasonal: new SeasonalCharacters(ctx),
     bestiary: new Bestiary(ctx),
     animals: new Animals(ctx, guest ? meta?.animals ?? null : undefined),
     shippingBin: new ShippingBin(ctx),
-    chapters: new Chapters(ctx, (choice) => void playChapter(choice)),
+    chapters,
     granja: null as unknown as Granja,
   };
   if (save && !guest) {
@@ -243,13 +252,9 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     g.animals.deserialize(extras.animals);
     g.shippingBin.deserialize(extras.shippingBin);
   }
-  // Portales a los capítulos: una vez por mundo (también en partidas antiguas).
   if (guest) {
     g.crafting.chests.deserialize(meta?.chests);
     if (meta?.seasonal) g.seasonal?.deserialize(meta.seasonal);
-    g.chapters.restore(meta?.portals);
-  } else if (!g.chapters.restore(extras.portals)) {
-    g.chapters.build();
   }
   // Granja y minerales (v0.8): cuevas, picos, horno, estaciones, pesca, encargos, amistad y guía.
   g.granja = new Granja(ctx, { crops, farming, family: g.family, guest, play: (s) => audio.play(s),
@@ -292,7 +297,7 @@ let isGuest = false;
 const remotePlayers = new RemotePlayers();
 scene.add(remotePlayers.group);
 const netStatus = document.getElementById('net-status')!;
-const net = new Net(
+const net: Net = new Net(
   world,
   () => (playing ? { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, d: game?.dragon.syncPose() } : null),
   remotePlayers,
@@ -309,6 +314,13 @@ net.beforeSend = () => {
 };
 // El invitado genera el mundo con esta semilla y solo recibe la diferencia.
 net.getBaseSeed = () => gameSeed;
+net.resetWorld = (seed) => world.reset(seed, gensFor(seed));
+// Dimensiones por portal (v0.9): viajar es ir a otra banda del mismo mundo.
+const dimensions = new DimensionManager(ctx, { worlds: () => currentGens(gameSeed).dims, scope: () => `${isGuest ? 'guest' : 'local'}:${gameSeed}` });
+const atmosphere = new DimensionAtmosphere(scene, hemi, sun, clouds.mesh);
+// Enganches para minijuegos: entrar en castillos, pirámides, templos, barcos, mazmorras y dimensiones (docs/MUNDOS.md).
+const worldHooks = new WorldHooks(() => currentGens(gameSeed));
+dimensions.onChange((_d, env) => atmosphere.set(_d, env));
 net.getMeta = () => (game ? {
   structures: game.structures, seasonal: game.seasonal?.serialize(), portals: game.chapters.serialize(),
   village: { placement: game.village.serialize().placement }, animals: game.animals.serialize().origin,
@@ -572,7 +584,7 @@ function updateMood(dt: number): void {
 const learning = new Learning(ctx, { game: () => game, active: () => playing && !fighting && !inChapter && !tutorial?.active, sound: (s) => audio.play(s) });
 mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest });
 const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen);
-const blocked = () => !playing || !game || fighting || inChapter || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
+const blocked = () => !playing || !game || fighting || inChapter || dimensions.busy || dimensions.portals.isChoosing || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
 input.onSelect = (i) => {
   if (!panelOpen()) hotbar.select(i);
@@ -654,7 +666,7 @@ dayNight.sleep = () => {
 
 // Guardado en el dispositivo (solo partida propia, no la de un amigo).
 // Cada formato de mundo usa su propia ranura: las partidas antiguas no se borran nunca.
-const SAVE_SLOT = 'mundo256';
+const SAVE_SLOT = 'mundo1024';
 const saveGame = new SaveGame();
 const collect = (): SaveData => {
   const g = game;
@@ -681,7 +693,7 @@ const collect = (): SaveData => {
   return {
     version: 1,
     seed: gameSeed,
-    world: world.data,
+    world: world.exportDiff(),
     player: { x: pos.x, y: pos.y, z: pos.z, yaw: player.yaw, pitch: player.pitch },
     extras,
   };
@@ -693,7 +705,9 @@ const savedGame: Promise<SaveData | null> = saveGame.load(SAVE_SLOT).then((s) =>
   // Si ya estás en la partida de un amigo, tu guardado no pisa su mundo.
   if (!s || net.isGuest) return (loadedSave = null);
   loadedSave = s;
-  world.loadData(s.world);
+  // Semilla del guardado y cambios del jugador. La base (aldea, estructuras) se rehace al montar la partida.
+  world.reset(s.seed, gensFor(s.seed));
+  world.importDiff(s.world);
   flags.deserialize(s.extras.flags);
   farming.deserialize(s.extras.farming);
   crops.deserialize(s.extras.crops);
@@ -774,16 +788,20 @@ addEventListener('resize', () => {
 });
 
 const clock = new THREE.Clock();
+let nextRetention = 0;
 function frame(): void {
-  if (inChapter) return;
+  if (inChapter) {
+    atmosphere.restore();
+    return;
+  }
   const dt = Math.min(clock.getDelta(), 0.05);
   const g = game;
   // En lucha el mundo se congela. Con un panel abierto solo se para el jugador.
-  const active = playing && !!g && !fighting;
+  const active = playing && !!g && !fighting && !dimensions.busy;
   if (active) {
     input.poll();
     const look = input.consumeLook();
-    const still = panelOpen() || isCapturing(ctx);
+    const still = panelOpen() || isCapturing(ctx) || dimensions.portals.isChoosing;
     if (!still) {
       player.yaw -= look.dx * 0.0025;
       player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - look.dy * 0.0025));
@@ -791,6 +809,8 @@ function frame(): void {
     if (!ctx.mount?.active) {
       const wasOnGround = player.onGround;
       player.update(dt, still ? 0 : input.moveX, still ? 0 : input.moveZ, !still && input.jump);
+      // Caer al vacío en las Islas del Cielo devuelve a la llegada sin daño.
+      if (dimensions.recoverSky()) player.landingSpeed = 0;
       // Daño por caída: más de 3 bloques de altura, salvo si cae al agua.
       if (wasOnGround && !player.onGround && player.vel.y > 0) audio.play('jump');
       else if (!wasOnGround && player.onGround && player.landingSpeed > 4) audio.play('land');
@@ -835,9 +855,20 @@ function frame(): void {
       tutorial.update(dt);
     }
   }
+  if (active) worldHooks.update(dt, player.pos);
+  dimensions.update(dt, playing && !!g && !fighting, active && !panelOpen() && !isCapturing(ctx) && !ctx.mount?.active && !g?.chapters.isMenuOpen);
+  // v0.9: trozos cargados solo alrededor de los jugadores, generación con presupuesto por frame.
+  const now = performance.now();
+  const points = [player.pos, ...remotePlayers.list()];
+  if (now >= nextRetention) {
+    nextRetention = now + 500;
+    world.keepAround(points, worldMesh.viewRadius);
+  }
+  world.prefetch([player.pos], worldMesh.viewRadius, input.isTouch ? 2 : 4);
   worldMesh.update(player.pos, input.isTouch ? 4 : 6);
-  clouds.update(dt, player.pos);
+  if (clouds.mesh.visible) clouds.update(dt, player.pos);
   autoQuality.update(dt);
+  atmosphere.apply();
   clockUi.update();
   cropMesh.update();
   remotePlayers.update(dt);
@@ -862,7 +893,7 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun,
+  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun,
     map: () => mapView,
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }

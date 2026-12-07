@@ -11,7 +11,7 @@ import {
 } from 'firebase/database';
 import type { FirebaseConfig } from './firebaseConfig';
 import type { SaveData } from '../save/SaveGame';
-import { pack, packWorld, unpack, unpackWorld } from '../world/WorldDiff';
+import { pack, unpack } from '../world/WorldDiff';
 import { FirePeer, isPermission } from './FirePeer';
 import type { PeerLike } from '../net/Transport';
 import { DualPeer } from './DualPeer';
@@ -115,7 +115,8 @@ function hash(bytes: Uint8Array): number {
 // Partida entera a bytes: [4 bytes largo][datos (JSON comprimido)][mundo como diferencia comprimida].
 export async function encodeSave(save: SaveData): Promise<Uint8Array> {
   const meta = await pack(new TextEncoder().encode(toJson({ seed: save.seed, player: save.player, extras: save.extras })));
-  const world = await packWorld(save.seed, save.world);
+  // v0.9: save.world ya es la diferencia del mundo por zonas, solo se comprime.
+  const world = await pack(save.world);
   const out = new Uint8Array(4 + meta.length + world.length);
   new DataView(out.buffer).setUint32(0, meta.length);
   out.set(meta, 4);
@@ -128,7 +129,7 @@ export async function decodeSave(bytes: Uint8Array): Promise<SaveData> {
   const meta = fromJson(new TextDecoder().decode(await unpack(bytes.subarray(4, 4 + len)))) as {
     seed: number; player: SaveData['player']; extras: Record<string, unknown>;
   };
-  const world = await unpackWorld(meta.seed, bytes.subarray(4 + len));
+  const world = await unpack(bytes.subarray(4 + len));
   return { version: 1, seed: meta.seed, world, player: meta.player, extras: meta.extras ?? {} };
 }
 

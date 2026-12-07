@@ -2,7 +2,11 @@ import { Peer } from 'peerjs';
 import type { ConnLike as DataConnection, PeerFactory, PeerLike } from './Transport';
 import { BLOCKS, type Block } from '../world/blocks';
 import type { World } from '../world/World';
-import { packWorld, unpackWorld } from '../world/WorldDiff';
+import { MAX_WORLD_BYTES, packWorld, unpackWorld } from '../world/WorldDiff';
+import { inDimBounds } from '../world/gen/ChunkGen';
+
+// Versión del protocolo del mundo (v0.9: mundo por zonas, viaja solo la diferencia).
+const WORLD_WIRE = 9;
 import type { RemotePlayers } from './RemotePlayers';
 import { PLAYER_COLORS } from './RemotePlayers';
 import type { FlagData, Flags } from './Flags';
@@ -184,9 +188,9 @@ function readPosition(message: Record<string, unknown>): PositionMessage | null 
   const { id, x, y, z, yaw, name, c } = message;
   if (typeof id !== 'string' || id.length === 0 || id.length > 64 || typeof name !== 'string') return null;
   if (!isNumber(x) || !isNumber(y) || !isNumber(z) || !isNumber(yaw)) return null;
-  if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 1024) return null;
+  if (!inDimBounds(Math.floor(x), Math.floor(z)) || Math.abs(y) > 1024) return null;
   const d = message.d;
-  const dragon = Array.isArray(d) && d.length === 6 && d.every((n) => isNumber(n) && Math.abs(n) < 1024)
+  const dragon = Array.isArray(d) && d.length === 6 && d.every((n) => isNumber(n) && Math.abs(n) < 65536)
     ? d.slice() as number[] : null;
   return {
     t: 'pos', id, x, y, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)),
@@ -209,6 +213,8 @@ export class Net {
   getMeta: (() => unknown) | null = null;
   // Semilla con la que se generó el mundo del anfitrión: el invitado genera lo mismo y solo recibe la diferencia.
   getBaseSeed: (() => number) | null = null;
+  // main pone aquí cómo rehacer el mundo con otra semilla (generadores de v0.9).
+  resetWorld: ((seed: number) => void) | null = null;
   // Invitado: datos extra recibidos del anfitrión.
   hostMeta: unknown = null;
   // Mensajes de juego recibidos (from es el id del jugador que lo manda, en el invitado siempre el anfitrión).
@@ -497,10 +503,10 @@ export class Net {
     this.roomSeed = seed;
     link.sending = true;
     // Solo viaja la diferencia con el mundo de la semilla, comprimida (unos KB en vez de 3 MB).
-    const size = this.world.data.length;
+    const size = WORLD_WIRE;
     let data: Uint8Array;
     try {
-      data = await packWorld(seed, this.world.data.slice());
+      data = await packWorld(this.world);
     } catch (error) {
       console.warn('Empaquetar mundo', error);
       this.drop(session, link);
@@ -583,7 +589,7 @@ export class Net {
 
   private receiveWelcome(session: Session, link: Link, message: Record<string, unknown>): void {
     const z = message.z;
-    if (message.size !== this.world.data.length || !isInt(z) || z < 1 || z > message.size + 1024 * 1024) {
+    if (message.size !== WORLD_WIRE || !isInt(z) || z < 1 || z > MAX_WORLD_BYTES) {
       this.stop(session, new Error('Esa partida es de otra versión del juego. Actualizad los dos'));
       return;
     }
@@ -626,22 +632,17 @@ export class Net {
   // El invitado genera el mundo de la semilla y le aplica la diferencia recibida.
   private async finishWorld(session: Session, link: Link, snapshot: Snapshot): Promise<void> {
     this.onProgress?.('Construyendo el mundo…', 100);
-    let data: Uint8Array;
     try {
-      data = await unpackWorld(snapshot.seed, snapshot.data);
-      if (data.length !== this.world.data.length) throw new Error('Tamaño');
-      const valid = new Uint8Array(256);
-      for (let b = 0; b < 256; b++) valid[b] = isBlock(b) ? 1 : 0;
-      for (let i = 0; i < data.length; i++) if (!valid[data[i]]) throw new Error('Bloque');
+      // Genera la semilla del anfitrión y aplica su diferencia (se valida antes de instalarla).
+      const ok = await unpackWorld(this.world, snapshot.data, () => {
+        if (this.session !== session || session.links.get(link.connection.peer) !== link) return false;
+        if (this.resetWorld) this.resetWorld(snapshot.seed);
+        else this.world.reset(snapshot.seed);
+        return true;
+      });
+      if (!ok) return;
     } catch {
       this.stop(session, new Error('No se pudo leer el mundo'));
-      return;
-    }
-    if (this.session !== session || session.links.get(link.connection.peer) !== link) return;
-    try {
-      this.world.loadData(data);
-    } catch {
-      this.stop(session, new Error('No se pudo cargar el mundo'));
       return;
     }
     this.roomSeed = snapshot.seed;

@@ -1,5 +1,6 @@
 import { Block, BLOCKS } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL, type World } from '../world/World';
+import { CHUNK, chunkIndex } from '../world/gen/ChunkGen';
 import type { Player } from '../player/Player';
 import type { GameContext } from '../game/GameContext';
 import type { RemotePlayers } from '../net/RemotePlayers';
@@ -102,12 +103,20 @@ export class MapView {
     this.terrain = this.terrainCanvas.getContext('2d')!;
     this.image = this.terrain.createImageData(SIZE_X, SIZE_Z);
     const t0 = performance.now();
-    for (let z = 0; z < SIZE_Z; z++) this.computeRow(z);
-    this.terrain.putImageData(this.image, 0, 0);
+    // v0.9: el terreno se calcula por filas en varios frames para no frenar el arranque.
+    this.rebuildRow = 0;
     this.stats.initMs = performance.now() - t0;
 
-    deps.world.onChange((x, _y, z) => {
-      if (x < 0) {
+    // Al cargar un trozo del núcleo se repinta su franja (las estructuras no salen en la muestra barata).
+    deps.world.onChunkChange((cx, cz, loaded) => {
+      if (!loaded || cx < 0 || cx >= SIZE_X / CHUNK || cz < 0 || cz >= SIZE_Z / CHUNK) return;
+      const row = cz * CHUNK;
+      this.rebuildRow = this.rebuildRow < 0 ? row : Math.min(row, this.rebuildRow);
+    });
+    deps.world.onChange((x, y, z) => {
+      if (x >= 0 && (x >= SIZE_X || z < 0 || z >= SIZE_Z)) return;
+      if (x < 0 && y >= 0) return;
+      if (y < 0) {
         // Cambió todo el mundo: se rehace por filas en varios frames.
         this.rebuildRow = 0;
         return;
@@ -338,12 +347,17 @@ export class MapView {
 
   // Color del bloque más alto de la columna, con sombra por altura y por relieve.
   private computeColumn(x: number, z: number): void {
-    const data = this.deps.world.data;
+    // v0.9: lee el trozo si está cargado y, si no, la muestra barata del generador (no genera nada).
+    const world = this.deps.world;
+    const vox = world.getLoadedChunk(Math.floor(x / CHUNK), Math.floor(z / CHUNK));
+    const sample = vox ? null : world.sample(x, z);
+    const read = (yy: number): Block => vox ? vox[chunkIndex(x % CHUNK, yy, z % CHUNK)] as Block
+      : yy < sample!.h - 1 ? Block.Stone : yy === sample!.h - 1 ? sample!.top : yy < WATER_LEVEL ? Block.Water : Block.Air;
     const base = x + z * SIZE_X;
     let y = HEIGHT - 1;
     let b = Block.Air;
     for (; y >= 0; y--) {
-      b = data[base + y * LAYER] as Block;
+      b = read(y);
       if (b !== Block.Air && b !== Block.Torch) break;
     }
     if (y < 0) y = 0;
@@ -353,7 +367,7 @@ export class MapView {
     if (b === Block.Water) {
       // Agua más oscura cuanto más honda.
       let depth = 0;
-      while (depth < 8 && y - depth - 1 >= 0 && data[base + (y - depth - 1) * LAYER] === Block.Water) depth++;
+      while (depth < 8 && y - depth - 1 >= 0 && read(y - depth - 1) === Block.Water) depth++;
       shade = 1.15 - depth * 0.06;
     } else {
       shade = 0.72 + (0.5 * Math.max(0, y - WATER_LEVEL + 4)) / HEIGHT;

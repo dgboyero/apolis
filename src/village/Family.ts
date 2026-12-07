@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
 import { addContextButton } from '../ui/ContextActions';
 import { moveNpcToward, NpcModel, SpeechBubble } from './NpcModel';
+import { DavidModel } from './DavidModel';
 import { VILLAGE_ORIGIN_X, VILLAGE_ORIGIN_Z, VILLAGE_Y } from './Village';
 import { itemEmoji } from '../economy/Items';
 
@@ -136,7 +137,7 @@ const REACTIONS: Record<Exclude<FamilyEventKind, 'place'> | 'build', Reaction> =
 
 // Gestiona a David y Juncal con sus rutinas, diálogos, guía y recompensas.
 export class Family {
-  private readonly davidModel: NpcModel;
+  private readonly davidModel: DavidModel;
   private readonly juncalModel: NpcModel;
   private readonly davidBubble: SpeechBubble;
   private readonly juncalBubble: SpeechBubble;
@@ -204,13 +205,7 @@ export class Family {
     this.davidStrollTarget = this.davidHome.clone();
     this.juncalStrollTarget = this.juncalHome.clone();
 
-    this.davidModel = new NpcModel({
-      name: 'David',
-      shirtColor: 0x2b6cb0,
-      pantsColor: 0x4a3b2c,
-      hairColor: 0x3b281c,
-      glasses: true,
-    });
+    this.davidModel = new DavidModel();
     this.davidModel.group.position.copy(this.davidPos);
     this.ctx.scene.add(this.davidModel.group);
 
@@ -320,6 +315,7 @@ export class Family {
     if (pos.distanceTo(this.ctx.player.pos) < 18) {
       (speaker === 'David' ? this.davidBubble : this.juncalBubble).show(text, 4.5);
     }
+    if (speaker === 'David') this.davidModel.talk(2.5);
     if (!this.toast) {
       this.toast = document.createElement('div');
       this.toast.className = 'family-toast';
@@ -446,6 +442,8 @@ export class Family {
       const line = TUTORIAL_LINES[this.tutorialIndex];
       this.ctx.say(line);
       this.davidBubble.show(line.replace('David: ', ''), 5);
+      this.davidModel.talk(2.5);
+      if (this.tutorialIndex === 0) this.davidModel.wave(2.5);
       this.tutorialIndex += 1;
       this.tutorialTimer = 5.5;
     } else {
@@ -489,6 +487,8 @@ export class Family {
           this.triggerDavidScold(pickRandom(DAVID_WATER_SCOLDS));
         } else {
           this.davidBubble.show('¡Hola! Si quieres te enseño un sitio.', 4.5);
+          this.davidModel.wave(2);
+          this.davidModel.talk(2);
         }
       }
     } else {
@@ -523,6 +523,7 @@ export class Family {
     this.davidModel.group.position.copy(this.davidPos);
     if (moving) this.davidPhase += dt * 7;
     this.davidModel.animateWalk(this.davidPhase, moving);
+    this.davidModel.tick(dt);
 
     if (this.guideArrow.visible) {
       this.guideArrow.position.y = 3.15 + Math.sin(performance.now() * 0.005) * 0.25;
@@ -604,6 +605,7 @@ export class Family {
     this.davidScoldCount += 1;
     this.behaviorScore = Math.max(-10, this.behaviorScore - 2);
     this.davidBubble.show(text, 4.5);
+    this.davidModel.scold(2.6);
     // Una sola bronca: en el globo si David se ve, si no en el aviso.
     this.ctx.camera.updateMatrixWorld();
     if (!this.davidBubble.isOnScreen(this.davidPos, this.ctx.camera)) this.ctx.say(`David: ${text}`);

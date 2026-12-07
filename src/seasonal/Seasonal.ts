@@ -687,7 +687,7 @@ export function buildSeasonal(ctx: GameContext, seed: number): void {
   getFighterById('baltasar')?.pos.copy(camp.baltasar);
 
   // Recarga una sola vez toda la malla del mundo.
-  world.loadData(world.data);
+  world.notifyAll();
 }
 
 function makeNameTag(text: string, color: string): THREE.Sprite {

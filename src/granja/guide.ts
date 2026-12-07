@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
 import { addContextButton } from '../ui/ContextActions';
 import type { Family, Speaker } from '../village/Family';
+import { createDavidPortrait } from '../village/DavidModel';
 import { Block, BLOCKS } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z } from '../world/World';
 import { CROPS, CROP_TYPES } from '../farm2/Crops';
@@ -90,6 +91,8 @@ export class Guide {
     btn.className = 'apolis-economy-button';
     btn.id = 'btn-walkie';
     btn.textContent = '📻 Walkie: pedir consejo a David y Juncal';
+    // Retrato pixelado de David al lado del walkie.
+    btn.prepend(createDavidPortrait(26));
     btn.dataset.focusKey = 'walkie';
     btn.addEventListener('pointerdown', (e) => e.stopPropagation());
     btn.addEventListener('click', () => {

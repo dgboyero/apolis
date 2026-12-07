@@ -31,13 +31,16 @@ export class CropMesh {
   constructor(world: World, private readonly colorAt?: (x: number, y: number, z: number) => number) {
     if (colorAt) this.materials[Block.CropRipe].color.set(0xffffff);
     const scan = () =>
-      world.data.forEach((value, index) => {
-        const block = value as Block;
-        if (isCrop(block) || this.crops.has(index)) this.track(index, block);
-      });
+      {
+        for (const index of [...this.crops.keys()]) {
+          const [x, y, z] = voxelPosition(index);
+          this.track(index, world.get(x, y, z));
+        }
+        world.forEachBlock(isCrop, (x, y, z, b) => this.track(voxelIndex(x, y, z), b));
+      };
     scan();
     // x < 0: el mundo entero ha cambiado (partida cargada o recibida), se vuelve a buscar.
-    world.onChange((x, y, z, block) => (x < 0 ? scan() : this.track(voxelIndex(x, y, z), block)));
+    world.onChange((x, y, z, block) => (y < 0 ? scan() : this.track(voxelIndex(x, y, z), block)));
     this.update();
   }
 

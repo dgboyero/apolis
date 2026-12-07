@@ -3,7 +3,8 @@ import type { GameContext } from '../game/GameContext';
 import type { Difficulty } from '../game/Settings';
 import { Block } from '../world/blocks';
 import { HEIGHT } from '../world/World';
-import { makeMonsterModel, type MonsterKind } from './BestiaryModels';
+import { type MonsterKind } from './BestiaryModels';
+import { makeMob, type MobRig } from './MobModels2';
 import {
   allPlayers, isCapturing, lerpAngle, nearestPlayer, visibleHitDistance, type Prize, type SyncEntity,
 } from './MobSupport';
@@ -126,8 +127,8 @@ export class Bestiary {
       opacity: '0',
     });
     ctx.hud.prepend(this.flash);
-    ctx.world.onChange((x) => {
-      if (x < 0) this.clear();
+    ctx.world.onChange((_x, y) => {
+      if (y < 0) this.clear();
     });
 
     if (typeof AudioContext !== 'undefined') {
@@ -482,7 +483,10 @@ export class Bestiary {
     const scale = small ? 0.58 : 1;
     const root = new THREE.Group();
     root.position.copy(position);
-    const model = makeMonsterModel(kind);
+    // v0.9: modelos con más detalle, animados y con versión simple de lejos.
+    const rig = makeMob(kind);
+    const model = rig.group;
+    model.userData.rig = rig;
     model.scale.setScalar(scale);
 
     const bar = new THREE.Group();
@@ -763,7 +767,9 @@ export class Bestiary {
   }
 
   private removeMonster(index: number): void {
-    this.group.remove(this.monsters[index].root);
+    const mob = this.monsters[index];
+    this.group.remove(mob.root);
+    (mob.model.userData.rig as MobRig | undefined)?.dispose();
     this.monsters.splice(index, 1);
   }
 
@@ -773,7 +779,13 @@ export class Bestiary {
   }
 
   private pose(mob: Monster): void {
+    const moved = mob.root.position.distanceToSquared(mob.pos) > 1e-5;
     mob.root.position.copy(mob.pos);
+    const rig = mob.model.userData.rig as MobRig | undefined;
+    if (rig) {
+      rig.setLod(mob.pos.distanceToSquared(this.ctx.player.pos) > 24 * 24);
+      rig.animate(this.time, moved, false);
+    }
     mob.bar.visible = mob.sinking === 0 && this.time < mob.barUntil;
     if (mob.sinking > 0) {
       mob.root.position.y -= 2.15 * mob.sinking / SINK_DURATION;
