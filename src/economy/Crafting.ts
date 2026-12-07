@@ -4,6 +4,7 @@ import { Block, BLOCKS } from '../world/blocks';
 import { Chests, type ChestPosition } from './Chests';
 import { EconomyPanel, economyButton, itemBadge, paragraph } from './EconomyPanel';
 import { inventoryStacks, itemName, takeFromInventory, type ItemStack } from './Items';
+import { familyEvent } from '../village/Family';
 
 interface Recipe {
   output: ItemStack;
@@ -245,7 +246,7 @@ export class Crafting {
       grid.append(card);
     }
     if (stacks.some(({ item }) => typeof item === 'number' && BLOCKS[item].placeable)) {
-      section.append(paragraph('Toca un bloque para elegirlo.'));
+      section.append(paragraph('Toca un bloque para llevarlo en la mano.'));
     }
     section.append(stacks.length ? grid : paragraph('Tu mochila está vacía.'));
 
@@ -263,7 +264,7 @@ export class Crafting {
   private renderRecipes(): HTMLElement {
     this.tableNearby = this.hasWorkbench();
     const section = document.createElement('section');
-    section.append(paragraph(this.tableNearby ? 'Tienes una mesa cerca.' : 'Acércate a una mesa para fabricar más cosas.'));
+    section.append(paragraph(this.tableNearby ? 'Tienes una mesa cerca.' : 'Ponte junto a una mesa de trabajo 🛠️ y podrás fabricar más.'));
 
     for (const recipe of RECIPES) {
       const row = document.createElement('div');
@@ -271,7 +272,7 @@ export class Crafting {
       const details = document.createElement('div');
       const needs = recipe.ingredients.map(({ item, amount }) => `${itemName(item)} ×${amount}`).join(' + ');
       details.append(itemBadge(recipe.output.item, recipe.output.amount), paragraph(`Necesitas ${needs}`));
-      if (recipe.table && !this.tableNearby) details.append(paragraph('Hace falta una mesa de trabajo.'));
+      if (recipe.table && !this.tableNearby) details.append(paragraph('Necesitas estar junto a una mesa 🛠️'));
       const button = economyButton('Fabricar', () => this.make(recipe));
       button.setAttribute('aria-label', `Fabricar ${itemName(recipe.output.item)}`);
       button.dataset.focusKey = `recipe-${recipe.output.item}`;
@@ -296,6 +297,7 @@ export class Crafting {
       takeFromInventory(this.ctx.inventory, item, amount);
     }
     this.ctx.inventory.add(recipe.output.item, recipe.output.amount);
+    familyEvent('craft');
   }
 
   private renderChest(position: ChestPosition): void {
@@ -324,6 +326,6 @@ export class Crafting {
       column.append(title, stacks.length ? grid : paragraph('Aquí no hay nada.'));
       columns.append(column);
     }
-    this.panel.replaceContent(paragraph('Toca para mover uno. Mantén pulsado para mover todos.'), columns);
+    this.panel.replaceContent(paragraph('Toca para mover uno. Déjalo pulsado para moverlos todos.'), columns);
   }
 }

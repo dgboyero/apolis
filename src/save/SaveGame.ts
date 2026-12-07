@@ -177,7 +177,7 @@ export class SaveGame {
     });
 
     const msg = document.createElement('p');
-    msg.textContent = '¿Crear un mundo nuevo? Se borrará tu mundo actual.';
+    msg.textContent = '¿Empezar un mundo nuevo? Este mundo se borrará para siempre.';
     Object.assign(msg.style, { margin: '0 0 20px 0', fontSize: '18px', lineHeight: '1.4' });
 
     const actions = document.createElement('div');

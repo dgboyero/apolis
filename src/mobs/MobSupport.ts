@@ -43,7 +43,7 @@ export function capturePlayer(ctx: GameContext): boolean {
   ) return false;
 
   captureLocks.add(ctx);
-  ctx.say('¡Te han atrapado! Te llevan a la aldea');
+  ctx.say('¡Te pillaron! Vuelves a la aldea');
 
   const blackout = document.createElement('div');
   blackout.setAttribute('aria-hidden', 'true');

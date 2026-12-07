@@ -24,25 +24,25 @@ export class Lobby {
         <section data-choices>
           <label for="lobby-name">Tu nombre</label>
           <input id="lobby-name" type="text" maxlength="24" autocomplete="off"
-            placeholder="Elige un apodo" spellcheck="false">
+            placeholder="Escribe tu nombre" spellcheck="false">
           <div class="lobby-actions">
             <button type="button" data-solo>Jugar solo</button>
-            <button type="button" data-host>Crear partida</button>
-            <button type="button" data-join>Unirse</button>
+            <button type="button" data-host>Invitar a un amigo</button>
+            <button type="button" data-join>Ir con un amigo</button>
           </div>
         </section>
         <form data-join-form hidden>
-          <label for="lobby-code">Código de cuatro letras</label>
+          <label for="lobby-code">Escribe el código de tu amigo</label>
           <input id="lobby-code" type="text" maxlength="4" inputmode="text"
             autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="go">
-          <button type="submit">Unirse</button>
+          <button type="submit">¡Vamos!</button>
           <button type="button" data-back>Volver</button>
         </form>
         <p data-message role="status" aria-live="polite"></p>
         <progress data-progress max="100" value="0" hidden
           style="width:100%;height:22px;accent-color:#205b40"></progress>
         <section data-ready hidden>
-          <p data-code-label hidden>Comparte este código</p>
+          <p data-code-label hidden>Dile este código a tu amigo</p>
           <strong data-room-code></strong>
           <button type="button" data-enter>Entrar</button>
         </section>
@@ -75,7 +75,7 @@ export class Lobby {
       this.play();
     });
     root.querySelector('[data-host]')!.addEventListener('click', () => {
-      void this.connect(this.choices, 'Creando partida…', () => this.net.host(this.saveName()));
+      void this.connect(this.choices, 'Preparando tu mundo…', () => this.net.host(this.saveName()));
     });
     root.querySelector('[data-join]')!.addEventListener('click', () => {
       this.saveName();
@@ -98,11 +98,11 @@ export class Lobby {
       event.preventDefault();
       const code = this.codeInput.value;
       if (code.length !== 4) {
-        this.message.textContent = 'Escribe las cuatro letras del código';
+        this.message.textContent = 'Faltan letras. El código tiene 4';
         this.codeInput.focus();
         return;
       }
-      void this.connect(this.joinForm, 'Buscando partida…', () => this.net.join(code, this.saveName()));
+      void this.connect(this.joinForm, 'Buscando a tu amigo…', () => this.net.join(code, this.saveName()));
     });
   }
 
@@ -131,14 +131,14 @@ export class Lobby {
 
     try {
       const code = await run();
-      this.message.textContent = code ? 'Partida creada' : 'Ya estás en la partida';
+      this.message.textContent = code ? '¡Listo! Pulsa Entrar cuando quieras' : '¡Conectado! Pulsa Entrar';
       panel.hidden = true;
       this.roomCode.textContent = code ?? '';
       this.root.querySelector<HTMLElement>('[data-code-label]')!.hidden = !code;
       this.readyPanel.hidden = false;
       this.readyPanel.querySelector('button')!.focus();
     } catch (error) {
-      this.message.textContent = error instanceof Error ? error.message : 'No se pudo abrir la partida';
+      this.message.textContent = error instanceof Error ? error.message : 'Vaya, no ha funcionado. Prueba otra vez';
     } finally {
       this.progress.hidden = true;
       controls.forEach((control) => { control.disabled = false; });

@@ -1,6 +1,7 @@
 import type { GameContext } from '../game/GameContext';
 import { EconomyPanel, economyButton, itemBadge, paragraph } from './EconomyPanel';
 import { applyArmor, itemName, takeFromInventory } from './Items';
+import { familyEvent } from '../village/Family';
 
 export type ShopId = 'armor' | 'tools' | 'food';
 
@@ -105,6 +106,7 @@ export class Shop {
     if (!takeFromInventory(this.ctx.inventory, 'coins', product.price)) return;
     this.ctx.inventory.add(product.item, product.amount ?? 1);
     if (this.shopId === 'armor') applyArmor(this.ctx);
+    familyEvent('shop');
   }
 
   private row(item: string, amount: number, price: string, action: HTMLButtonElement): HTMLDivElement {

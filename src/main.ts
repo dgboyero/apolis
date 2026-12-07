@@ -22,7 +22,7 @@ import { Flags, mountFlagButtons } from './net/Flags';
 import { loadSettings, mountSettings } from './game/Settings';
 import type { GameContext } from './game/GameContext';
 import { Village } from './village/Village';
-import { Family } from './village/Family';
+import { Family, type FamilyEventKind } from './village/Family';
 import { Crafting } from './economy/Crafting';
 import { Shop } from './economy/Shop';
 import { applyArmor, takeFromInventory } from './economy/Items';
@@ -47,6 +47,7 @@ import { Treasures } from './structures/Treasures';
 import { Helpers } from './structures/Helpers';
 import { Bosses } from './structures/Bosses';
 import { Tutorial, tutorialDone } from './ui/Tutorial';
+import { DailyReward } from './ui/DailyReward';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
@@ -107,6 +108,12 @@ dayNight.onNewDay(() => {
   game?.shippingBin.onNewDay();
 });
 const REACH = 6;
+// Reacciones de David y Juncal a lo que haces: un solo punto de entrada (tienda, mochila y caja avisan con un evento).
+const family = (kind: FamilyEventKind) => game?.family.onEvent(kind);
+addEventListener('apolis-family', (e) => family((e as CustomEvent<FamilyEventKind>).detail));
+const RARE_ORES = new Set<Block>([Block.GoldOre, Block.LapisOre, Block.RedOre]);
+// Regalo del día al entrar (después del tutorial si es la primera partida).
+const dailyReward = new DailyReward(inventory);
 
 // Sonido: efectos y música hechos con Web Audio (sin archivos). Botón de altavoz bajo el libro.
 const audio = new GameAudio();
@@ -354,11 +361,15 @@ async function startFight(opts: FightOpts): Promise<void> {
     const result = level === 4 || Math.random() < 0.5
       ? await energyFight.start({ ...base, enemyLevel: level })
       : await fightMode.start({ ...base, enemyLevel: level });
-    if (result === 'win') opts.onWin();
+    if (result === 'win') {
+      opts.onWin();
+      family('fightWin');
+    }
     if (result === 'lose') {
       // Perder casi no cuesta nada: una moneda como mucho.
       if (inventory.count('coins') > 0) takeFromInventory(inventory, 'coins', 1);
       health.say('¡Casi! Vuelve cuando quieras');
+      family('fightLose');
     }
   } finally {
     fighting = false;
@@ -480,6 +491,7 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
         const p = loadProgress();
         if (level > p.platform) saveProgress({ ...p, platform: level });
         health.say(`¡Nivel ${level} superado! ${res.coins} monedas`);
+        family('chapter');
       }
     } else {
       const { playRpg } = await import('./chapters/Rpg');
@@ -491,6 +503,7 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
         const p = loadProgress();
         if (chapter > p.rpg) saveProgress({ ...p, rpg: chapter });
         health.say(`¡Aventura ${chapter} completada!`);
+        family('chapter');
       }
     }
   } catch (error) {
@@ -550,6 +563,8 @@ input.onBreak = () => {
   tutorial?.notify('break');
   inventory.collectBlock(b);
   g.family.onBlockBroken();
+  if (b === Block.DiamondOre) family('diamond');
+  else if (RARE_ORES.has(b)) family('ore');
 };
 input.onPlace = () => {
   if (blocked()) return;
@@ -576,6 +591,7 @@ input.onPlace = () => {
   placeHooks.forEach((hook) => hook(x, y, z, hotbar.block));
   audio.play('place');
   tutorial?.notify('place');
+  family('place');
 };
 // Tecla E: mochila en PC.
 addEventListener('keydown', (e) => {
@@ -676,6 +692,7 @@ new Lobby(startEl, net, async () => {
   if (!tutorialDone()) tutorial = new Tutorial(ctx, input.isTouch);
   if (!isGuest) void startTreasureHunt(true).catch(() => {});
   if (localStorage.getItem('apolis.buildChallenge')) void startBuildChallenges(false).catch(() => {});
+  dailyReward.arm();
 });
 // Selector de modo y dificultad dentro de la pantalla de inicio, debajo del nombre.
 mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
@@ -715,6 +732,7 @@ function frame(): void {
         const fall = (player.landingSpeed * player.landingSpeed) / 50;
         const feet = world.get(Math.floor(player.pos.x), Math.floor(player.pos.y), Math.floor(player.pos.z));
         if (fall > 3.5 && feet !== Block.Water) health.damage(Math.floor(fall - 3));
+        if (fall > 6 && feet !== Block.Water) family('fall');
         player.landingSpeed = 0;
       }
     }
@@ -739,6 +757,7 @@ function frame(): void {
     checkFightTarget(dt);
     updateMood(dt);
     g.family.pauseTips = !!tutorial?.active;
+    dailyReward.update(dt, !!tutorial?.active || inChapter || panelOpen());
     if (tutorial?.active) {
       if (g.crafting.isOpen) tutorial.notify('backpack');
       tutorial.update(dt);
