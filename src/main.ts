@@ -709,7 +709,7 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game } });
+  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer } });
 }
 if (new URLSearchParams(location.search).has('prueba')) {
   Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, game: () => game } });
