@@ -77,7 +77,7 @@ async function mobileSession(browser, name, port) {
     await page.screenshot({ path: path.join(out, `${String(s.shot).padStart(2, '0')}_${label}.png`), scale: 'css' }).catch(() => {});
   };
   s.ev = (fn, arg) => page.evaluate(fn, arg);
-  s.visible = (sel) => page.locator(sel).first().isVisible().catch(() => false);
+  s.visible = (sel) => page.locator(sel).filter({ visible: true }).first().isVisible().catch(() => false);
 
   // Dedos: cada id es un dedo. Los puntos en píxeles CSS.
   const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p) => ({ x: p.x, y: p.y, id: p.id ?? 1, radiusX: 8, radiusY: 8, force: 1 })) });
@@ -91,7 +91,8 @@ async function mobileSession(browser, name, port) {
   };
   // Toque en un elemento: comprueba que está en pantalla y que nada lo tapa en su centro.
   s.tap = async (sel, what = sel) => {
-    const el = page.locator(sel).first();
+    // Solo lo visible: hay botones ocultos con el mismo texto (por ejemplo «Salir» del panel online).
+    const el = page.locator(sel).filter({ visible: true }).first();
     try {
       await el.waitFor({ state: 'visible', timeout: 5000 });
     } catch {

@@ -253,9 +253,9 @@ export class ZombieDragon {
     }
     if (this.ctx.mount?.active || this.state !== 'pet') return;
 
-    const { player } = this.ctx;
-    if (!visibleHitDistance(this.ctx, [this.model], player.eye(), player.lookDir(), MOUNT_DISTANCE)) {
-      this.ctx.say('Mira al dragón para montar');
+    // El botón solo sale con el dragón cerca: basta con tocarlo, sin tener que apuntarle (para niños).
+    if (this.model.position.distanceToSquared(this.ctx.player.pos) > (MOUNT_DISTANCE + 1) ** 2) {
+      this.ctx.say('Acércate a tu dragón para montar');
       return;
     }
 

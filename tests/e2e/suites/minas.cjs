@@ -5,7 +5,8 @@ const { playMines } = require('../bots/minas.cjs');
 const dedos = require('../bots/dedos.cjs');
 
 const ORES = { 16: 'carbón', 17: 'cobre', 18: 'hierro', 19: 'oro', 20: 'lapislázuli', 21: 'roja', 22: 'diamante' };
-const oreCount = (s) => s.ev((ids) => ids.reduce((n, id) => n + window.__apolis.ctx.inventory.count(Number(id)), 0), Object.keys(ORES));
+// Minerales (bloques) y geodas (objeto de la granja, v0.8).
+const oreCount = (s) => s.ev((ids) => ids.reduce((n, id) => n + window.__apolis.ctx.inventory.count(Number(id)), 0) + window.__apolis.ctx.inventory.count('geode'), Object.keys(ORES));
 const waitMines = async (s) => {
   for (let i = 0; i < 40; i++) {
     if (await s.ev(() => !!window.__apolisMines)) return true;

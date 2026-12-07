@@ -133,8 +133,9 @@ module.exports = async function aventura(s, url) {
   await s.tap('.chapter-menu-btn', 'libro de capítulos');
   await sleep(300);
   await s.tap('.chapter-menu button:text-is("🗡️ Aventura 1")', 'Aventura 1');
-  await sleep(1500);
-  await s.tap('button:text-is("Salir")', 'Salir de la aventura');
+  // Con el PC cargado el capítulo tarda en montarse: se espera a que salga Salir.
+  for (let i = 0; i < 40 && !(await s.visible('button:text-is("Salir"):visible')); i++) await sleep(250);
+  await s.tap('button:text-is("Salir"):visible', 'Salir de la aventura');
   await sleep(800);
   s.ok(!(await s.ev(() => !!window.__apolisChapter)), 'Salir cierra la aventura');
   await s.worldOk('salir de la Aventura');
