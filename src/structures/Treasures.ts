@@ -44,6 +44,9 @@ export class Treasures {
   readonly group = new THREE.Group();
   private chests: ChestVisual[] = [];
   private elapsed = 0;
+  // Candado de mates (v0.8): si está puesto, el cofre se abre al resolver el reto.
+  lock: ((open: () => void) => void) | null = null;
+  private asking: ChestVisual | null = null;
 
   constructor(
     private ctx: GameContext,
@@ -132,7 +135,14 @@ export class Treasures {
         const dy = chest.entry.pos.y + 0.5 - py;
         const dz = chest.entry.pos.z - pz;
         if (dx * dx + dy * dy + dz * dz < 1.5 * 1.5) {
-          this.openChest(chest);
+          if (!this.lock) this.openChest(chest);
+          else if (this.asking !== chest) {
+            // Se pregunta una vez. Si cierra sin resolver, se vuelve a preguntar al alejarse y volver.
+            this.asking = chest;
+            this.lock(() => { if (!chest.entry.opened) this.openChest(chest); });
+          }
+        } else if (this.asking === chest && dx * dx + dy * dy + dz * dz > 3 * 3) {
+          this.asking = null;
         }
         continue;
       }

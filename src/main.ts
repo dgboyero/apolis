@@ -52,6 +52,8 @@ import { addContextButton } from './ui/ContextActions';
 import { mountOnline } from './online/OnlineUi';
 import { MapView } from './ui/MapView';
 import { Granja, minesPickaxe } from './granja/Granja';
+import { Learning } from './learn/Learning';
+import { mountKidUi } from './ui/KidUi';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
@@ -558,7 +560,10 @@ function updateMood(dt: number): void {
   audio.setMood(dungeon ? 'dungeon' : xmas ? 'christmas' : dayNight.isNight ? 'night' : near('village', 30) ? 'village' : 'day');
 }
 
-const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen);
+// Retos de mates (src/learn/) y ayudas para niños (src/ui/KidUi.ts).
+const learning = new Learning(ctx, { game: () => game, active: () => playing && !fighting && !inChapter && !tutorial?.active, sound: (s) => audio.play(s) });
+mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest });
+const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
 input.onSelect = (i) => {
