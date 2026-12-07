@@ -70,5 +70,5 @@ export function mountSettings(container: HTMLElement, settings: Settings): void 
   };
   row('Modo', MODES, () => settings.mode, (v) => (settings.mode = v));
   row('Dificultad', DIFFICULTIES, () => settings.difficulty, (v) => (settings.difficulty = v));
-  container.insertBefore(box, container.querySelector('[data-solo]'));
+  container.insertBefore(box, container.querySelector('.lobby-actions'));
 }

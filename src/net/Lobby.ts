@@ -25,9 +25,11 @@ export class Lobby {
           <label for="lobby-name">Tu nombre</label>
           <input id="lobby-name" type="text" maxlength="24" autocomplete="off"
             placeholder="Elige un apodo" spellcheck="false">
-          <button type="button" data-solo>Jugar solo</button>
-          <button type="button" data-host>Crear partida</button>
-          <button type="button" data-join>Unirse</button>
+          <div class="lobby-actions">
+            <button type="button" data-solo>Jugar solo</button>
+            <button type="button" data-host>Crear partida</button>
+            <button type="button" data-join>Unirse</button>
+          </div>
         </section>
         <form data-join-form hidden>
           <label for="lobby-code">Código de cuatro letras</label>

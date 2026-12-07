@@ -110,6 +110,7 @@ const REACH = 6;
 const audio = new GameAudio();
 {
   const holder = document.createElement('div');
+  holder.id = 'audio-holder';
   holder.style.cssText = 'position:absolute;top:184px;left:12px;pointer-events:auto';
   document.getElementById('hud')!.appendChild(holder);
   audio.mountButton(holder);
