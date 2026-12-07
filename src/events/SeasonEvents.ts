@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
+import { disposeTree } from '../render/Dispose';
 
 export type Season = 'christmas' | 'halloween' | 'none';
 
@@ -145,6 +146,7 @@ export class SeasonEvents {
       }
       if (this.flyer.position.distanceTo(p) > 90) {
         this.group.remove(this.flyer);
+        disposeTree(this.flyer);
         this.flyer = null;
         this.flyerTimer = 90 + Math.random() * 60;
       }
@@ -168,6 +170,7 @@ export class SeasonEvents {
         for (const [item, n] of d.reward) this.ctx.inventory.add(item, n);
         this.ctx.say(this.season === 'halloween' ? '¡Caramelos!' : '¡Un regalo!');
         this.group.remove(d.mesh);
+        disposeTree(d.mesh);
         this.drops.splice(i, 1);
       }
     }
