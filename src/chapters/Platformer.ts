@@ -2,9 +2,9 @@ import * as THREE from 'three';
 
 type LevelNumber = 1 | 2 | 3;
 type Outcome = 'win' | 'lose' | 'quit';
-type Report = { result: Outcome; coins: number; stars: number };
-type PieceKind = 'plain' | 'moving' | 'falling' | 'spring' | 'checkpoint' | 'goal';
-type Piece = readonly [
+type Report = { result: Outcome; coins: number; stars: number; time: number };
+export type PieceKind = 'plain' | 'moving' | 'falling' | 'spring' | 'checkpoint' | 'goal';
+export type Piece = readonly [
   x: number,
   top: number,
   z: number,
@@ -13,9 +13,11 @@ type Piece = readonly [
   kind?: PieceKind,
 ];
 
-interface Course {
+export interface Course {
   route: readonly Piece[];
   hides: readonly Piece[];
+  // Obstáculos sin premio (vallas que hay que saltar). Opcional.
+  blocks?: readonly Piece[];
   patrols: readonly number[];
   sky: number;
   colors: readonly [number, number, number];
@@ -128,9 +130,11 @@ interface Patrol {
 
 export async function playPlatformer(
   renderer: THREE.WebGLRenderer,
-  opts: { level: LevelNumber; playerColor: string },
+  // course y timed sirven para la carrera de obstáculos: pista propia, cronómetro y vidas sin fin.
+  opts: { level: LevelNumber; playerColor: string; course?: Course; timed?: boolean; bestTime?: number },
 ): Promise<Report> {
-  const course = COURSES[opts.level];
+  const course = opts.course ?? COURSES[opts.level];
+  const timed = !!opts.timed;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(course.sky);
   scene.fog = new THREE.FogExp2(course.sky, 0.023);
@@ -254,7 +258,13 @@ export async function playPlatformer(
 
     const route = course.route.map(platform);
     const hidings = course.hides.map((piece, index) => platform(piece, route.length + index));
-    const platforms = [...route, ...hidings];
+    const walls = (course.blocks ?? []).map((piece, index) => {
+      const wall = platform(piece, index + 1);
+      wall.cap.material = orange;
+      wall.capMaterial = orange;
+      return wall;
+    });
+    const platforms = [...route, ...hidings, ...walls];
     const start = route[0]!;
 
     const pickups: Pickup[] = [];
@@ -445,8 +455,17 @@ export async function playPlatformer(
     let lives = 3;
     let outcome: Outcome | null = null;
 
+    let clock = 0;
+    let started = false;
+    let shownTenths = -1;
     function updateHud(): void {
       coinsLabel.textContent = `Monedas ${coins}/${totalCoins}`;
+      if (timed) {
+        starsLabel.textContent = opts.bestTime ? `Récord ${opts.bestTime.toFixed(1)} s` : 'Sin récord';
+        shownTenths = Math.floor(clock * 10);
+        livesLabel.textContent = started ? `⏱ ${(shownTenths / 10).toFixed(1)} s` : '⏱ ¡Corre!';
+        return;
+      }
       starsLabel.textContent = `Estrellas ${stars}/3`;
       livesLabel.textContent = `Vidas ${lives}`;
     }
@@ -642,10 +661,13 @@ export async function playPlatformer(
       outcome = result;
       resetInputs();
       game.hidden = true;
-      end.querySelector<HTMLElement>('h2')!.textContent =
-        result === 'win' ? '¡Nivel completado!' : 'Se acabaron las vidas';
-      end.querySelector<HTMLElement>('[data-score]')!.textContent =
-        `Monedas ${coins}/${totalCoins} · Estrellas ${stars}/3`;
+      end.querySelector<HTMLElement>('h2')!.textContent = timed
+        ? '¡Meta!'
+        : result === 'win' ? '¡Nivel completado!' : 'Se acabaron las vidas';
+      const record = timed && (!opts.bestTime || clock < opts.bestTime);
+      end.querySelector<HTMLElement>('[data-score]')!.textContent = timed
+        ? `Tiempo ${clock.toFixed(1)} s${record ? ' · ¡Nuevo récord!' : ''} · Monedas ${coins}`
+        : `Monedas ${coins}/${totalCoins} · Estrellas ${stars}/3`;
       end.hidden = false;
       continueButton.focus({ preventScroll: true });
     }
@@ -665,6 +687,14 @@ export async function playPlatformer(
 
       const inputX = stickX + Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
       const inputZ = -stickY + Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
+      // El cronómetro arranca al primer movimiento o salto.
+      if (timed) {
+        if (!started && (inputX !== 0 || inputZ !== 0 || jumpBuffer > 0)) started = true;
+        if (started) {
+          clock += STEP;
+          if (Math.floor(clock * 10) !== shownTenths) updateHud();
+        }
+      }
       const inputLength = Math.max(1, Math.hypot(inputX, inputZ));
       const sin = Math.sin(yaw);
       const cos = Math.cos(yaw);
@@ -708,6 +738,9 @@ export async function playPlatformer(
       if (floor && floor.kind === 'goal' && Math.abs(position.x - floor.x) < 0.9
         && Math.abs(position.z - (floor.piece[2] + floor.piece[4] / 2 - 0.95)) < 0.9) {
         showEnd('win');
+      } else if (position.y < -8 && timed) {
+        // En la carrera no se pierden vidas: se vuelve a la última bandera.
+        resetAtCheckpoint();
       } else if (position.y < -8) {
         lives--;
         updateHud();
@@ -835,7 +868,7 @@ export async function playPlatformer(
 
     return await new Promise<Report>((resolve, reject) => {
       function finish(result: Outcome): void {
-        resolve({ result, coins, stars });
+        resolve({ result, coins, stars, time: clock });
       }
 
       exit.addEventListener('click', () => finish('quit'), { signal });

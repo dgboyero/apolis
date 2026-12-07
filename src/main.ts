@@ -422,8 +422,19 @@ const ORE_LOOT: Record<string, Block> = {
   coal: Block.CoalOre, copper: Block.CopperOre, iron: Block.IronOre, gold: Block.GoldOre,
   lapis: Block.LapisOre, red_gem: Block.RedOre, diamond: Block.DiamondOre,
 };
+// Modos extra (v0.6): la búsqueda del tesoro se juega en el mundo, se actualiza con modeTickers.
+const modeTickers = new Set<(dt: number) => void>();
+let treasureHunt: import('./modes/TreasureHunt').TreasureHunt | null = null;
+async function startTreasureHunt(resume: boolean): Promise<void> {
+  if (resume && !localStorage.getItem('apolis.treasureHunt')) return;
+  const { TreasureHunt } = await import('./modes/TreasureHunt');
+  treasureHunt ??= new TreasureHunt(ctx, modeTickers);
+  if (resume) treasureHunt.resume();
+  else treasureHunt.start();
+}
 async function playChapter(choice: ChapterChoice): Promise<void> {
   if (inChapter || fighting || !game) return;
+  if (choice.kind === 'treasure') return startTreasureHunt(false);
   inChapter = true;
   audio.setWalking(0, true, 'grass');
   fightBtn.hidden = true;
@@ -438,6 +449,11 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
       const res = await playMines({ startFloor: 1, hasPickaxe: pick, playerColor: '#4d947c' });
       for (const [id, n] of Object.entries(res.loot)) inventory.add(ORE_LOOT[id] ?? id, n);
       health.say(res.result === 'fainted' ? '¡Uf! Te sacaron de la mina' : `Has llegado al piso ${res.deepestFloor}`);
+    } else if (choice.kind === 'race') {
+      const { playRace } = await import('./modes/Race');
+      const res = await playRace(renderer, '#4d947c');
+      if (res.coins > 0) inventory.add('coins', res.coins);
+      health.say(res.message);
     } else if (choice.kind === 'platform') {
       const { playPlatformer } = await import('./chapters/Platformer');
       const level = Math.max(1, Math.min(3, choice.level)) as 1 | 2 | 3;
@@ -640,6 +656,7 @@ new Lobby(startEl, net, async () => {
   // Tutorial solo la primera vez (?tutorial lo repite para probarlo).
   if (new URLSearchParams(location.search).has('tutorial')) localStorage.removeItem('apolis.tutorial');
   if (!tutorialDone()) tutorial = new Tutorial(ctx, input.isTouch);
+  if (!isGuest) void startTreasureHunt(true).catch(() => {});
 });
 // Selector de modo y dificultad dentro de la pantalla de inicio, debajo del nombre.
 mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
@@ -699,6 +716,7 @@ function frame(): void {
     g.animals.update(dt);
     g.shippingBin.update(dt);
     g.chapters.update(dt, !panelOpen() && !isCapturing(ctx));
+    modeTickers.forEach((tick) => tick(dt));
     checkFightTarget(dt);
     updateMood(dt);
     g.family.pauseTips = !!tutorial?.active;

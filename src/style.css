@@ -86,3 +86,5 @@ body .chapter-menu button { min-height: 56px; }
   /* Altavoz a la derecha del libro para no chocar con la cruceta */
   body.touch #audio-holder { top: 120px !important; left: 80px !important; }
 }
+/* Si hay búsqueda del tesoro, el globo del tutorial baja para no taparla */
+#hud:has(.hunt-panel:not([hidden])) #tutorial { top: 136px; }
