@@ -88,3 +88,10 @@ body .chapter-menu button { min-height: 56px; }
 }
 /* Si hay búsqueda del tesoro, el globo del tutorial baja para no taparla */
 #hud:has(.hunt-panel:not([hidden])) #tutorial { top: 136px; }
+
+/* v0.7 caza de fallos: el botón del dragón no tapa el libro ni el altavoz en horizontal */
+@media (max-height: 500px) {
+  body.touch #btn-dragon { bottom: 152px !important; width: 64px !important; height: 64px !important; }
+}
+/* Los avisos se leen aunque haya botones o el mapa del tesoro debajo */
+#message { z-index: 17; pointer-events: none; }

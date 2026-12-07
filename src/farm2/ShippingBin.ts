@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
+import { addContextButton } from '../ui/ContextActions';
 import type { InventoryItem } from '../ui/Inventory';
 import { Block } from '../world/blocks';
 import { SIZE_X, SIZE_Z } from '../world/World';
@@ -67,7 +68,8 @@ export class ShippingBin {
     this.summaryEl = ui.summaryEl;
     this.listEl = ui.listEl;
 
-    ctx.hud.append(this.openBtn, this.panel);
+    addContextButton(ctx.hud, this.openBtn);
+    ctx.hud.append(this.panel);
     ctx.inventory.onChange(() => {
       if (this.panelOpen) this.renderList();
     });

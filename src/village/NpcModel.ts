@@ -235,9 +235,13 @@ export class SpeechBubble {
 
     const screenX = (this.projected.x * 0.5 + 0.5) * window.innerWidth;
     const screenY = (-this.projected.y * 0.5 + 0.5) * window.innerHeight;
-    this.el.style.left = `${Math.round(screenX)}px`;
-    this.el.style.top = `${Math.round(screenY)}px`;
     this.el.style.display = 'block';
+    // Dentro de la pantalla: si el personaje está en un borde, el globo no se corta.
+    const halfW = this.el.offsetWidth / 2 + 8;
+    const x = Math.min(window.innerWidth - halfW, Math.max(halfW, screenX));
+    const y = Math.max(this.el.offsetHeight + 8, screenY);
+    this.el.style.left = `${Math.round(x)}px`;
+    this.el.style.top = `${Math.round(y)}px`;
   }
 }
 

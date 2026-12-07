@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
+import { addContextButton } from '../ui/ContextActions';
 import { moveNpcToward, NpcModel, SpeechBubble } from './NpcModel';
 import { VILLAGE_ORIGIN_X, VILLAGE_ORIGIN_Z, VILLAGE_Y } from './Village';
 import { itemEmoji } from '../economy/Items';
@@ -312,7 +313,9 @@ export class Family {
         color: '#fff', fontSize: '18px', fontWeight: '700', lineHeight: '1.25', textAlign: 'center',
         boxShadow: '0 4px 12px rgba(0,0,0,.35)', pointerEvents: 'none', display: 'none',
       });
-      this.ctx.hud.appendChild(this.toast);
+      // Debajo de los botones de acción del centro para no taparlos.
+      addContextButton(this.ctx.hud, this.toast);
+      this.toast.style.order = '-1';
     }
     this.toast.dataset.speaker = speaker;
     this.toast.style.background = speaker === 'David' ? 'rgba(43,108,176,.95)' : 'rgba(214,48,49,.95)';
@@ -727,7 +730,7 @@ export class Family {
       this.startGuiding();
     });
 
-    this.ctx.hud.appendChild(btn);
+    addContextButton(this.ctx.hud, btn);
     return btn;
   }
 }

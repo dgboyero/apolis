@@ -531,7 +531,7 @@ function injectStyles(): void {
     .hunt-text{display:flex;flex-direction:column;justify-content:center;min-height:56px;padding:4px 12px;border-radius:14px;
       background:rgba(20,24,40,.78);color:#fff;font:700 15px system-ui,sans-serif;line-height:1.2;min-width:0}
     .hunt-heat{font-size:17px}
-    .hunt-hint{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .hunt-hint{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4}
     .hunt-panel button{flex:none;width:56px;height:56px;border-radius:14px;border:2px solid #fff;background:rgba(0,0,0,.45);
       color:#fff;font-size:26px;padding:0;touch-action:manipulation}
     .hunt-panel .hunt-quit{background:rgba(160,40,40,.7)}
