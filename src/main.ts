@@ -36,6 +36,7 @@ import { Bestiary } from './mobs/Bestiary';
 import { Crops } from './farm2/Crops';
 import { Animals } from './farm2/Animals';
 import { ShippingBin } from './farm2/ShippingBin';
+import { GameAudio, type SurfaceType } from './audio/Audio';
 import { Chapters, loadProgress, saveProgress, type ChapterChoice } from './chapters/Chapters';
 import {
   buildStructures, restoreStructures, serializeStructures, spawnPoints, treasures as treasureList,
@@ -104,6 +105,38 @@ dayNight.onNewDay(() => {
   game?.shippingBin.onNewDay();
 });
 const REACH = 6;
+
+// Sonido: efectos y música hechos con Web Audio (sin archivos). Botón de altavoz bajo el libro.
+const audio = new GameAudio();
+{
+  const holder = document.createElement('div');
+  holder.style.cssText = 'position:absolute;top:184px;left:12px;pointer-events:auto';
+  document.getElementById('hud')!.appendChild(holder);
+  audio.mountButton(holder);
+  const unlock = () => audio.unlock();
+  addEventListener('pointerdown', unlock);
+  addEventListener('keydown', unlock);
+}
+{
+  // Daño: sonido de golpe (solo si de verdad quita vida).
+  const damage = health.damage.bind(health);
+  health.damage = (n: number) => {
+    const before = health.hp;
+    damage(n);
+    if (health.hp !== before) audio.play('hurt');
+  };
+  // Monedas: tintineo cuando suben.
+  let coins = inventory.count('coins');
+  inventory.onChange(() => {
+    const now = inventory.count('coins');
+    if (now > coins) audio.play('coin');
+    coins = now;
+  });
+}
+const SURFACE: Partial<Record<Block, SurfaceType>> = {
+  [Block.Stone]: 'stone', [Block.DungeonBrick]: 'stone', [Block.Sand]: 'sand', [Block.Planks]: 'wood',
+  [Block.Wood]: 'wood', [Block.Water]: 'water', [Block.Snow]: 'sand',
+};
 
 // Contexto común para aldea, familia, tiendas, monstruos y estructuras.
 const ctx: GameContext = {
@@ -300,6 +333,8 @@ async function startFight(opts: FightOpts): Promise<void> {
   if (fighting) return;
   fighting = true;
   fightBtn.hidden = true;
+  audio.setMood('fight');
+  audio.setWalking(0, true, 'grass');
   try {
     const base = { enemyName: opts.enemyName, enemyColor: opts.enemyColor, playerName: myName(), playerColor: '#4d947c' };
     // Al azar entre lucha clásica y lucha de energía. El nivel 4 (Baltasar) siempre es de energía.
@@ -378,6 +413,7 @@ const ORE_LOOT: Record<string, Block> = {
 async function playChapter(choice: ChapterChoice): Promise<void> {
   if (inChapter || fighting || !game) return;
   inChapter = true;
+  audio.setWalking(0, true, 'grass');
   fightBtn.hidden = true;
   if (document.pointerLockElement) document.exitPointerLock();
   const touchEl = document.getElementById('touch');
@@ -424,6 +460,20 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
   }
 }
 
+// Música según el momento: lucha, noche, aldea, Navidad o día.
+let moodTimer = 0;
+function updateMood(dt: number): void {
+  if ((moodTimer -= dt) > 0) return;
+  moodTimer = 1;
+  const near = (key: string, r: number) => {
+    const p = ctx.places.get(key);
+    return !!p && Math.hypot(p.x - player.pos.x, p.z - player.pos.z) < r;
+  };
+  const xmas = near('xmas1', 22) || near('xmas2', 19) || near('xmas3', 19);
+  const dungeon = player.pos.y < 10 || [1, 2, 3, 4].some((i) => near(`dungeon${i}`, 8));
+  audio.setMood(dungeon ? 'dungeon' : xmas ? 'christmas' : dayNight.isNight ? 'night' : near('village', 30) ? 'village' : 'day');
+}
+
 const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
@@ -443,6 +493,7 @@ input.onBreak = () => {
   if (isCrop(b)) {
     const harvest = crops.harvest(...hit.hit);
     if (harvest) {
+      audio.play('harvest');
       inventory.add(harvest.item, harvest.count);
       inventory.add(harvest.seed, 1);
       g.family.onHarvest();
@@ -450,6 +501,7 @@ input.onBreak = () => {
     return;
   }
   world.set(...hit.hit, Block.Air);
+  audio.play('break');
   inventory.collectBlock(b);
   g.family.onBlockBroken();
 };
@@ -458,19 +510,24 @@ input.onPlace = () => {
   const hit = world.raycast(player.eye(), player.lookDir(), REACH);
   if (!hit) return;
   const [hx, hy, hz] = hit.hit;
-  if (tool === 'hoe') return farming.till(hx, hy, hz);
+  if (tool === 'hoe') {
+    audio.play('till');
+    return farming.till(hx, hy, hz);
+  }
   if (tool === 'can') {
+    audio.play('water');
     game!.family.onWater();
     return farming.water(hx, isCrop(world.get(hx, hy, hz)) ? hy - 1 : hy, hz);
   }
   if (tool === 'seeds') {
-    crops.plant(crops.selectedType, hx, hy, hz);
+    if (crops.plant(crops.selectedType, hx, hy, hz)) audio.play('place');
     return;
   }
   const [x, y, z] = hit.prev;
   if (player.overlapsBlock(x, y, z)) return;
   if (!inventory.remove(hotbar.block, 1)) return;
   world.set(x, y, z, hotbar.block);
+  audio.play('place');
 };
 // Tecla E: mochila en PC.
 addEventListener('keydown', (e) => {
@@ -592,8 +649,15 @@ function frame(): void {
       player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - look.dy * 0.0025));
     }
     if (!ctx.mount?.active) {
+      const wasOnGround = player.onGround;
       player.update(dt, still ? 0 : input.moveX, still ? 0 : input.moveZ, !still && input.jump);
       // Daño por caída: más de 3 bloques de altura, salvo si cae al agua.
+      if (wasOnGround && !player.onGround && player.vel.y > 0) audio.play('jump');
+      else if (!wasOnGround && player.onGround && player.landingSpeed > 4) audio.play('land');
+      const under = world.get(Math.floor(player.pos.x), Math.floor(player.pos.y - 0.1), Math.floor(player.pos.z));
+      const feetIn = world.get(Math.floor(player.pos.x), Math.floor(player.pos.y), Math.floor(player.pos.z));
+      audio.setWalking(Math.hypot(player.vel.x, player.vel.z), player.onGround,
+        feetIn === Block.Water ? 'water' : SURFACE[under] ?? 'grass');
       if (player.landingSpeed > 0) {
         const fall = (player.landingSpeed * player.landingSpeed) / 50;
         const feet = world.get(Math.floor(player.pos.x), Math.floor(player.pos.y), Math.floor(player.pos.z));
@@ -619,6 +683,7 @@ function frame(): void {
     g.shippingBin.update(dt);
     g.chapters.update(dt, !panelOpen() && !isCapturing(ctx));
     checkFightTarget(dt);
+    updateMood(dt);
   }
   worldMesh.update(player.pos, input.isTouch ? 4 : 6);
   clouds.update(dt, player.pos);
