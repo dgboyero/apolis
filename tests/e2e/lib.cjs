@@ -24,7 +24,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function startServer(port) {
   const vite = path.join(ROOT, 'node_modules/vite/bin/vite.js');
   const proc = spawn(process.execPath, [vite, 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: process.env.APOLIS_DEBUG ? 'inherit' : 'ignore' });
+  // Si vite se cierra solo (puerto ocupado por otro worktree) se falla: si no, se probaría el juego de otro.
+  let exited = false;
+  proc.on('exit', () => (exited = true));
   for (let i = 0; i < 60; i++) {
+    if (exited) throw new Error(`vite preview no ha podido abrir el puerto ${port}`);
     try {
       const r = await fetch(`http://127.0.0.1:${port}/`);
       if (r.ok) return proc;
@@ -36,7 +40,8 @@ async function startServer(port) {
 }
 
 async function launch() {
-  const opts = { headless: process.env.HEADED ? false : true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] };
+  // Siempre sin ventana: una ventana visible con el juego atraparía el ratón del PC.
+  const opts = { headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] };
   try {
     return await chromium.launch(opts);
   } catch {

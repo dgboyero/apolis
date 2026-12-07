@@ -51,21 +51,27 @@ export class Input {
     const setKnob = (dx: number, dy: number) => {
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
     };
+    const steer = (t: Touch) => {
+      const r = stick.getBoundingClientRect();
+      let dx = t.clientX - (r.left + r.width / 2);
+      let dy = t.clientY - (r.top + r.height / 2);
+      const len = Math.hypot(dx, dy);
+      if (len > R) { dx = (dx / len) * R; dy = (dy / len) * R; }
+      setKnob(dx, dy);
+      this.moveX = dx / R;
+      this.moveZ = -dy / R;
+    };
     stick.addEventListener('touchstart', (e) => {
       e.preventDefault();
-      this.stickId = e.changedTouches[0].identifier;
+      const t = e.changedTouches[0];
+      this.stickId = t.identifier;
+      // Si el dedo cae ya desplazado del centro, se anda desde el primer momento.
+      steer(t);
     });
     addEventListener('touchmove', (e) => {
       for (const t of Array.from(e.changedTouches)) {
         if (t.identifier === this.stickId) {
-          const r = stick.getBoundingClientRect();
-          let dx = t.clientX - (r.left + r.width / 2);
-          let dy = t.clientY - (r.top + r.height / 2);
-          const len = Math.hypot(dx, dy);
-          if (len > R) { dx = (dx / len) * R; dy = (dy / len) * R; }
-          setKnob(dx, dy);
-          this.moveX = dx / R;
-          this.moveZ = -dy / R;
+          steer(t);
         } else if (t.identifier === this.lookId) {
           this.lookDX += (t.clientX - this.lookLast.x) * 2;
           this.lookDY += (t.clientY - this.lookLast.y) * 2;

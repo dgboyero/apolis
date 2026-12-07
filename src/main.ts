@@ -62,6 +62,11 @@ import { mountKidUi } from './ui/KidUi';
 import { mountFamilia } from './familia';
 import { Fun } from './fun/Fun';
 
+// Modo de prueba (navegador automático o ?debug): nunca capturar el ratón, para no atrapar el cursor del PC.
+if (navigator.webdriver || new URLSearchParams(location.search).has('debug')) {
+  Element.prototype.requestPointerLock = function () { return Promise.resolve(); } as typeof Element.prototype.requestPointerLock;
+}
+
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
 renderer.setPixelRatio(Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.5 : 2));
