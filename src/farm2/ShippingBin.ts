@@ -4,6 +4,7 @@ import type { InventoryItem } from '../ui/Inventory';
 import { Block } from '../world/blocks';
 import { SIZE_X, SIZE_Z } from '../world/World';
 import { CROPS, CROP_TYPES } from './Crops';
+import { familyEvent } from '../village/Family';
 
 interface SellEntry {
   item: InventoryItem;
@@ -279,11 +280,12 @@ export class ShippingBin {
     if (!this.ctx.inventory.remove(entry.item, qty)) return;
 
     this.pendingCoins += qty * entry.price;
+    familyEvent('sell');
     this.renderList();
   }
 
   private renderList(): void {
-    this.summaryEl.textContent = `Para cobrar mañana: ${this.pendingCoins} monedas`;
+    this.summaryEl.textContent = `Mañana te llegan ${this.pendingCoins} monedas`;
     this.listEl.innerHTML = '';
 
     let shown = 0;
@@ -319,7 +321,7 @@ export class ShippingBin {
 
     if (shown === 0) {
       const empty = document.createElement('p');
-      empty.textContent = 'No tienes cosas para vender ahora. Cosecha, recoge huevos o mina minerales.';
+      empty.textContent = 'Ahora no tienes nada para vender. ¡Cosecha, coge huevos o busca minerales!';
       empty.style.margin = '12px 0';
       this.listEl.appendChild(empty);
     }

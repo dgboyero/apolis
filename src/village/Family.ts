@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
 import { moveNpcToward, NpcModel, SpeechBubble } from './NpcModel';
 import { VILLAGE_ORIGIN_X, VILLAGE_ORIGIN_Z, VILLAGE_Y } from './Village';
+import { itemEmoji } from '../economy/Items';
 
 export interface FamilyState {
   tutorialDone: boolean;
@@ -14,11 +15,11 @@ export interface FamilyState {
 }
 
 const TUTORIAL_LINES = [
-  'David: ¡Hola! Camina y mira alrededor para explorar Apolis.',
-  'David: Usa romper para recoger bloques y poner para construir.',
-  'David: Usa la azada para arar la tierra y plantar semillas.',
-  'David: Riega tus plantas con la regadera para que crezcan.',
-  'David: ¡Y acuérdate de dormir antes de que se haga tarde!',
+  'David: ¡Hola! Soy David. ¡Bienvenido a Apolis!',
+  'David: Con ⛏ rompes bloques y con ▣ los pones.',
+  'David: Ara la tierra con la azada y planta semillas 🌱',
+  'David: Riega con la regadera 💧 y crecerán.',
+  'David: ¡Y a dormir pronto, que te conozco!',
 ];
 
 const DAVID_BREAK_SCOLDS = [
@@ -51,6 +52,86 @@ const JUNCAL_LOUD_SCOLDS = [
 ];
 
 const GUIDE_TARGETS = ['secret', 'shop_armor', 'shop_tools', 'shop_food'];
+
+// Cosas que hacen los niños y a las que David y Juncal reaccionan.
+export type FamilyEventKind =
+  | 'fightWin' | 'fightLose' | 'dragon' | 'shop' | 'craft' | 'sell' | 'place'
+  | 'fall' | 'night' | 'ore' | 'diamond' | 'chapter';
+
+// Para módulos que no ven a la familia (tienda, mochila, caja de venta): avisan con un evento.
+export function familyEvent(kind: FamilyEventKind): void {
+  dispatchEvent(new CustomEvent<FamilyEventKind>('apolis-family', { detail: kind }));
+}
+
+type Speaker = 'David' | 'Juncal';
+interface Reaction {
+  david: string[];
+  juncal: string[];
+  important?: boolean;
+  // Juncal a veces da un regalito con su frase.
+  gift?: { item: string; amount: number };
+}
+
+// David es un poco regañón y gracioso. Juncal es cariñosa: a veces regaña y a veces regala.
+const REACTIONS: Record<Exclude<FamilyEventKind, 'place'> | 'build', Reaction> = {
+  fightWin: {
+    important: true,
+    david: ['¡Toma ya! Eso lo has sacado de mí', '¡Campeón! Pero no te lo creas mucho', '¡Qué paliza! Yo a tu edad ni la mitad'],
+    juncal: ['¡Mi valiente! Toma, para celebrarlo', '¡Bravo, cariño! Te has ganado un premio', '¡Qué orgullo! Toma un regalito'],
+    gift: { item: 'coins', amount: 5 },
+  },
+  fightLose: {
+    important: true,
+    david: ['¡Bah! Era un calentamiento, ¿a que sí?', 'Perder también enseña. Y duele un poco', '¡La próxima le das tú, ya verás!'],
+    juncal: ['¿Estás bien, cariño? Toma una manzana', 'No pasa nada, mi vida. Otra vez será', 'Ven aquí, que te doy un abrazo'],
+    gift: { item: 'apple', amount: 1 },
+  },
+  dragon: {
+    david: ['¡Ese dragón no tiene carné de volar!', '¡Cuidado, que no tengo seguro de dragones!', '¡Baja de ahí, que me mareo yo!'],
+    juncal: ['¡Agárrate fuerte, cariño!', '¡Qué alto! Ponte el casco, por favor', '¡Saluda desde arriba, que te veo!'],
+  },
+  shop: {
+    david: ['¿Otra compra? ¡Las monedas no crecen en los árboles!', 'Gasta con cabeza, que luego me pides a mí', '¡Buena compra! Bueno, eso espero'],
+    juncal: ['¡Qué bien te queda, cariño!', 'Muy buena elección, mi vida', '¡Así me gusta, que ahorres un poco también!'],
+  },
+  craft: {
+    david: ['¡Manitas! Esto lo has heredado de mí', '¡Hala! Fabricas mejor que yo', '¿Y eso funciona? ¡A probarlo!'],
+    juncal: ['¡Qué bonito te ha quedado!', '¡Qué listo eres, cariño!', 'Lo pondría en la nevera si cupiera'],
+  },
+  sell: {
+    david: ['¡Negocios! Mañana cobras', '¡Eso es, a vender como un mercader!', 'No vendas también mis zapatillas, ¿eh?'],
+    juncal: ['¡Qué trabajador eres, cariño!', 'Mañana te llegan las monedas, ya verás', '¡Muy bien! Granjero del año'],
+  },
+  build: {
+    david: ['¡Vaya obra! ¿Tienes permiso del ayuntamiento?', '¡Cuántos bloques! Me vas a tapar el sol', '¡Arquitecto! Pero ordena después'],
+    juncal: ['¡Qué casa tan bonita! ¿Me invitas?', '¡Qué bien construyes, cariño!', 'Hazme una ventana para ver el mar'],
+  },
+  fall: {
+    david: ['¡Uy! Eso ha sonado a chichón', '¡Por las escaleras, que para eso están!', '¡Que no eres un pájaro, hombre!'],
+    juncal: ['¡Ay, mi niño! ¿Te has hecho daño?', '¡Con cuidado, que me asustas!', 'Ven que te doy un besito en la rodilla'],
+  },
+  night: {
+    important: true,
+    david: ['¡Es de noche! ¿Tú sabes la hora que es?', '¡A casa, que salen los bichos!', 'De noche, a la cama. ¡Sin rechistar!'],
+    juncal: ['Cariño, ya es de noche. Vuelve pronto', '¡Que hace frío! Vuelve a casa, mi vida', 'Te espero con la cena, no tardes'],
+  },
+  ore: {
+    david: ['¡Mira qué brillo! Eso vale un dineral', '¡Minero de primera! ¿Me das un poco?', '¡Guárdalo bien, que eso es valioso!'],
+    juncal: ['¡Qué bonito! Me haría un collar', '¡Qué suerte tienes, cariño!', '¡Un tesoro! Véndelo en la caja'],
+  },
+  diamond: {
+    important: true,
+    david: ['¡UN DIAMANTE! Me desmayo', '¡Diamante! Ya puedo jubilarme', '¡Somos ricos! Bueno, eres rico tú'],
+    juncal: ['¡Un diamante! Eres increíble, cariño', '¡Ay, qué brillo! Toma un premio', '¡Mi minero favorito!'],
+    gift: { item: 'coins', amount: 5 },
+  },
+  chapter: {
+    important: true,
+    david: ['¡Capítulo superado! Esto hay que celebrarlo', '¡Lo has conseguido! Yo no lo habría hecho mejor', '¡Bravo! Mañana me enseñas cómo'],
+    juncal: ['¡Qué orgullosa estoy! Toma, campeón', '¡Lo has logrado, mi vida! Toma un regalo', '¡Muy bien! Te mereces un premio'],
+    gift: { item: 'bread', amount: 1 },
+  },
+};
 
 // Gestiona a David y Juncal con sus rutinas, diálogos, guía y recompensas.
 export class Family {
@@ -97,6 +178,20 @@ export class Family {
   private guideWaitCooldown = 0;
   private readonly visitedPlaces = new Set<string>();
 
+  // Reacciones a lo que hacen los niños, con calma: una normal cada 40 a 60 s como mucho.
+  private chatterCooldown = 20;
+  private importantGap = 0;
+  private giftCooldown = 0;
+  private placeStreak = 0;
+  private placeTimer = 0;
+  private wasMounted = false;
+  private dragonSaid = false;
+  private wasNight = false;
+  private lastSpeaker: Speaker = 'Juncal';
+  private readonly lastLines: string[] = [];
+  private toast: HTMLDivElement | null = null;
+  private toastTimer = 0;
+
   constructor(private readonly ctx: GameContext) {
     const ox = VILLAGE_ORIGIN_X;
     const oz = VILLAGE_ORIGIN_Z;
@@ -137,6 +232,7 @@ export class Family {
     this.juncalBubble = new SpeechBubble(this.ctx.hud);
     this.followButton = this.createFollowButton();
 
+    this.wasNight = ctx.dayNight.isNight;
     this.ctx.dayNight.onNewDay((day) => {
       this.onNewDay(day);
     });
@@ -168,7 +264,90 @@ export class Family {
     }
   }
 
+  // David o Juncal comentan lo que acaba de pasar. Lo normal espera su turno, lo importante casi nunca.
+  onEvent(kind: FamilyEventKind): void {
+    if (kind === 'place') {
+      this.placeStreak += 1;
+      this.placeTimer = 8;
+      if (this.placeStreak < 20) return;
+      this.placeStreak = 0;
+    }
+    if (this.pauseTips) return;
+    const key = kind === 'place' ? 'build' : kind;
+    const reaction = REACTIONS[key];
+    if (reaction.important ? this.importantGap > 0 : this.chatterCooldown > 0) return;
+
+    // Se turnan, pero a veces repite el mismo para que no sea previsible.
+    const speaker: Speaker = Math.random() < 0.7 ? (this.lastSpeaker === 'David' ? 'Juncal' : 'David') : this.lastSpeaker;
+    const pool = speaker === 'David' ? reaction.david : reaction.juncal;
+    const fresh = pool.filter((line) => !this.lastLines.includes(line));
+    let text = pickRandom(fresh.length > 0 ? fresh : pool);
+    this.lastLines.push(text);
+    if (this.lastLines.length > 8) this.lastLines.shift();
+
+    if (speaker === 'Juncal' && reaction.gift && this.giftCooldown <= 0) {
+      this.giftCooldown = 150;
+      this.ctx.inventory.add(reaction.gift.item, reaction.gift.amount);
+      text += ` (+${reaction.gift.amount} ${itemEmoji(reaction.gift.item)})`;
+    }
+    this.lastSpeaker = speaker;
+    this.importantGap = 8;
+    this.chatterCooldown = 40 + Math.random() * 20;
+    this.speak(speaker, text);
+  }
+
+  // Globo encima de su cabeza si está cerca y aviso abajo, como un mensaje del móvil.
+  private speak(speaker: Speaker, text: string): void {
+    const pos = speaker === 'David' ? this.davidPos : this.juncalPos;
+    if (pos.distanceTo(this.ctx.player.pos) < 18) {
+      (speaker === 'David' ? this.davidBubble : this.juncalBubble).show(text, 4.5);
+    }
+    if (!this.toast) {
+      this.toast = document.createElement('div');
+      this.toast.className = 'family-toast';
+      this.toast.setAttribute('role', 'status');
+      Object.assign(this.toast.style, {
+        position: 'absolute', left: '50%', bottom: '86px', transform: 'translateX(-50%)', zIndex: '14',
+        maxWidth: 'min(60vw, 520px)', padding: '8px 16px', borderRadius: '16px', border: '3px solid #fff',
+        color: '#fff', fontSize: '18px', fontWeight: '700', lineHeight: '1.25', textAlign: 'center',
+        boxShadow: '0 4px 12px rgba(0,0,0,.35)', pointerEvents: 'none', display: 'none',
+      });
+      this.ctx.hud.appendChild(this.toast);
+    }
+    this.toast.dataset.speaker = speaker;
+    this.toast.style.background = speaker === 'David' ? 'rgba(43,108,176,.95)' : 'rgba(214,48,49,.95)';
+    this.toast.textContent = `${speaker === 'David' ? '👨 David' : '👩 Juncal'}: ${text}`;
+    this.toast.style.display = 'block';
+    this.toastTimer = 4.5;
+  }
+
+  // Detecta solo lo que la familia puede ver sin ayuda: montar el dragón y la noche fuera de casa.
+  private watchEvents(dt: number): void {
+    if (this.chatterCooldown > 0) this.chatterCooldown -= dt;
+    if (this.importantGap > 0) this.importantGap -= dt;
+    if (this.giftCooldown > 0) this.giftCooldown -= dt;
+    if (this.placeTimer > 0 && (this.placeTimer -= dt) <= 0) this.placeStreak = 0;
+    if (this.toast && this.toastTimer > 0 && (this.toastTimer -= dt) <= 0) this.toast.style.display = 'none';
+
+    const mounted = !!this.ctx.mount?.active;
+    if (mounted && !this.wasMounted) {
+      // La primera vez cuenta como importante, luego espera su turno.
+      if (!this.dragonSaid) this.chatterCooldown = 0;
+      this.dragonSaid = true;
+      this.onEvent('dragon');
+    }
+    this.wasMounted = mounted;
+
+    const night = this.ctx.dayNight.isNight;
+    if (night && !this.wasNight && !this.isPlayerIndoors()) {
+      const home = this.davidHome.distanceTo(this.ctx.player.pos);
+      if (home > 25) this.onEvent('night');
+    }
+    this.wasNight = night;
+  }
+
   update(dt: number): void {
+    this.watchEvents(dt);
     if (this.scoldCooldown > 0) this.scoldCooldown = Math.max(0, this.scoldCooldown - dt);
     if (this.juncalCooldown > 0) this.juncalCooldown = Math.max(0, this.juncalCooldown - dt);
     if (this.guideWaitCooldown > 0) this.guideWaitCooldown = Math.max(0, this.guideWaitCooldown - dt);
@@ -400,7 +579,8 @@ export class Family {
 
   private triggerDavidScold(text: string): void {
     if (this.scoldCooldown > 0) return;
-    this.scoldCooldown = 14;
+    this.scoldCooldown = 45;
+    this.chatterCooldown = Math.max(this.chatterCooldown, 25);
     this.davidScoldCount += 1;
     this.behaviorScore = Math.max(-10, this.behaviorScore - 2);
     this.davidBubble.show(text, 4.5);
@@ -470,7 +650,7 @@ export class Family {
 
     if (!this.juncalBubble.active) {
       this.juncalCooldown = 12;
-      this.juncalBubble.show('¡Hola cariño! Riega y cosecha para portarte genial.', 4);
+      this.juncalBubble.show('¡Hola, cariño! Riega y cosecha y te daré un regalo.', 4);
     }
   }
 
