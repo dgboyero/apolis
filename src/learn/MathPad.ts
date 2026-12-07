@@ -372,6 +372,18 @@ function injectStyles(): void {
     .learn-answer{font-size:34px}
     .learn-big{font-size:40px}
   }
+  @media (max-height:340px){
+    .learn-pad{padding:6px 10px;max-height:98vh}
+    .learn-head{margin-bottom:4px}
+    .learn-x{width:48px;height:48px}
+    .learn-keys{grid-template-columns:repeat(3,58px);grid-auto-rows:48px;gap:4px}
+    .learn-keys button{font-size:24px}
+    .learn-q{font-size:19px;margin-bottom:4px}
+    .learn-answer{font-size:28px;padding:2px 12px}
+    .learn-hint{min-height:48px}
+    .learn-feedback{font-size:16px;margin:4px 0}
+    .learn-grade-btn{min-height:60px;min-width:96px}
+  }
   `;
   document.head.appendChild(s);
 }

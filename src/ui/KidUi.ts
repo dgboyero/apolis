@@ -111,7 +111,43 @@ export function mountKidUi(hooks: KidUiHooks): void {
       header.insertBefore(b, header.lastElementChild);
     });
     labelButtons();
+    arrangeHud(bar, more, help);
   }, 300);
+  setupTools();
+}
+
+// Libro y mapa van en la misma fila que «Más» y «Ayuda». El reloj y «Dormir» se marcan para el CSS.
+function arrangeHud(bar: HTMLElement, more: HTMLElement, help: HTMLElement): void {
+  const book = document.querySelector('.chapter-menu-btn');
+  const map = document.getElementById('btn-map');
+  const want = [book, map, more, help].filter((x): x is HTMLElement => !!x);
+  if (want.some((x, i) => bar.children[i] !== x)) bar.append(...want);
+  if (!document.getElementById('kid-clock')) {
+    const sleep = [...document.querySelectorAll<HTMLButtonElement>('#hud button')].find((b) => b.textContent === 'Dormir');
+    if (sleep?.parentElement) sleep.parentElement.id = 'kid-clock';
+  }
+}
+
+// En pantallas bajas las herramientas se recogen en un solo botón (la que tienes) que se abre al tocarlo.
+function setupTools(): void {
+  const tools = document.getElementById('tools');
+  if (!tools) return;
+  const low = () => innerHeight < 400 || innerWidth < 1000;
+  tools.addEventListener('pointerdown', (e) => {
+    if (!low()) return;
+    const btn = (e.target as HTMLElement).closest('button');
+    if (!tools.classList.contains('open')) {
+      // Primer toque: solo abre la lista (la herramienta no cambia).
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      tools.classList.add('open');
+      return;
+    }
+    if (btn) setTimeout(() => tools.classList.remove('open'), 150);
+  }, true);
+  addEventListener('pointerdown', (e) => {
+    if (tools.classList.contains('open') && !tools.contains(e.target as Node)) tools.classList.remove('open');
+  });
 }
 
 function helpFor(): { title: string; lines: string[] } {
@@ -176,7 +212,7 @@ function helpFor(): { title: string; lines: string[] } {
 
 // Nombres debajo de los iconos que no lo tenían.
 const LABELS: Record<string, string> = {
-  'btn-break': 'Romper', 'btn-place': 'Poner', 'btn-jump': 'Saltar', 'btn-backpack': 'Mochila', 'btn-dragon': 'Dragón',
+  'btn-break': 'Romper', 'btn-place': 'Poner', 'btn-jump': 'Saltar', 'btn-backpack': 'Mochila', 'btn-map': 'Mapa',
 };
 function labelButtons(): void {
   for (const [id, text] of Object.entries(LABELS)) {
@@ -226,45 +262,93 @@ function injectStyles(): void {
   const s = document.createElement('style');
   s.id = 'kid-ui-style';
   s.textContent = `
-  /* Barra izquierda: libro, más y ayuda en una fila bajo los corazones */
-  #kid-bar{position:absolute;top:46px;left:80px;display:flex;gap:8px;pointer-events:auto;z-index:16}
-  body.touch #kid-bar,#kid-bar{left:80px}
-  .kid-btn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:60px;height:60px;padding:0;
-    border-radius:14px;border:2px solid rgba(255,255,255,.6);background:rgba(0,0,0,.45);color:#fff;touch-action:manipulation}
-  .kid-btn .kid-icon{font-size:24px;line-height:1;font-weight:800}
+  /* Tamaño táctil según la altura útil: 48 px en pantallas muy bajas, hasta 60 px en las normales */
+  :root{--tap:clamp(48px,16vh,60px);--gap:clamp(4px,1.6vh,8px);--edge:max(10px,env(safe-area-inset-left));--edge-r:max(10px,env(safe-area-inset-right))}
+  #hearts{top:max(6px,env(safe-area-inset-top))!important;left:var(--edge)!important;font-size:clamp(16px,5vh,22px)!important}
+  /* Fila izquierda bajo los corazones: libro, mapa, más y ayuda */
+  #kid-bar{position:absolute;top:calc(max(6px,env(safe-area-inset-top)) + clamp(22px,7vh,30px));left:var(--edge);display:flex;gap:var(--gap);pointer-events:auto;z-index:16}
+  #kid-bar > button,.kid-btn{position:relative!important;inset:auto!important;display:flex!important;flex-direction:column;align-items:center;justify-content:center;
+    width:var(--tap)!important;height:var(--tap)!important;padding:0!important;margin:0!important;border-radius:14px!important;border:2px solid rgba(255,255,255,.6)!important;
+    background:rgba(0,0,0,.45);color:#fff;font-size:clamp(20px,6.5vh,26px)!important;line-height:1;touch-action:manipulation}
+  #kid-bar > #btn-map.on{background:rgba(61,90,254,.85)}
+  .kid-btn .kid-icon{font-size:clamp(20px,6.5vh,24px);line-height:1;font-weight:800}
   .kid-btn.kid-help{background:rgba(61,90,254,.85)}
   .kid-cap{display:block;font-size:13px;font-weight:800;line-height:1.1;color:#fff;text-shadow:0 1px 2px #000;pointer-events:none;font-family:system-ui,sans-serif}
-  #kid-start-help{position:fixed;top:10px;right:12px;z-index:35;background:#3d5afe}
-  #kid-start-help[hidden]{display:none}
-  /* Libro en la misma fila, a la izquierda */
-  .chapter-menu-btn{top:46px!important;left:12px!important;width:60px!important;height:60px!important;display:flex;flex-direction:column;
-    align-items:center;justify-content:center;font-size:24px!important;padding:0}
+  #kid-start-help{position:fixed!important;top:10px!important;right:var(--edge-r)!important;left:auto!important;z-index:35;background:#3d5afe}
+  #kid-start-help[hidden]{display:none!important}
   /* Sonido y mundo nuevo pasan al menú «Más» */
   #audio-holder,#new-world-btn{display:none!important}
-  /* Botones redondos con su nombre debajo del icono */
+  /* Mandos táctiles que crecen o encogen con la pantalla */
+  body.touch #stick{left:max(16px,env(safe-area-inset-left))!important;bottom:max(12px,env(safe-area-inset-bottom))!important;width:clamp(100px,36vh,130px)!important;height:clamp(100px,36vh,130px)!important}
+  body.touch #knob{left:calc(50% - 25px)!important;top:calc(50% - 25px)!important}
+  body.touch #buttons{right:var(--edge-r)!important;bottom:max(12px,env(safe-area-inset-bottom))!important;grid-template-columns:var(--tap) var(--tap)!important;gap:var(--gap)!important}
+  body.touch #buttons button{width:var(--tap)!important;height:var(--tap)!important;font-size:clamp(20px,7vh,28px)!important}
   #buttons button,#btn-backpack,#btn-dragon{display:flex!important;flex-direction:column;align-items:center;justify-content:center;line-height:1}
   #buttons button .kid-cap,#btn-backpack .kid-cap,#btn-dragon .kid-cap{font-size:12px;margin-top:2px}
+  body.touch #btn-backpack{width:var(--tap)!important;height:var(--tap)!important;font-size:clamp(22px,7vh,30px)!important}
+  body.touch #economy-actions{right:var(--edge-r)!important;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 2 * var(--tap) + 2 * var(--gap) + 6px)!important}
+  body.touch #btn-dragon{width:var(--tap)!important;height:var(--tap)!important;left:var(--edge)!important;
+    bottom:calc(max(12px,env(safe-area-inset-bottom)) + clamp(100px,36vh,130px) + 8px)!important}
+  /* Herramientas arriba en el centro */
+  #tools{top:max(6px,env(safe-area-inset-top))!important}
+  #tools button{width:var(--tap)!important;height:var(--tap)!important;font-size:clamp(20px,6.5vh,26px)!important}
   #tools small{font-size:12px!important;font-weight:800;bottom:2px!important;text-shadow:0 1px 2px #000}
-  #message{font-size:26px}
-  .kid-dialog{box-sizing:border-box;width:min(94vw,560px);max-height:94vh;overflow:auto;padding:14px 16px;border:0;border-radius:20px;
+  #message{font-size:clamp(20px,7vh,26px)}
+  /* Reloj y Dormir arriba a la derecha */
+  #kid-clock{top:max(6px,env(safe-area-inset-top))!important;right:var(--edge-r)!important}
+  #kid-clock button{min-height:var(--tap)!important}
+  /* Minimapa: esquina superior derecha, bajo el reloj, sin tapar los mandos */
+  #minimap{left:auto!important;right:var(--edge-r)!important;top:calc(max(6px,env(safe-area-inset-top)) + var(--tap) + 8px)!important;
+    width:clamp(52px,18vh,130px)!important;height:clamp(52px,18vh,130px)!important}
+  /* Semillas: a la derecha de la fila izquierda, sin tapar Ayuda ni el minimapa, y se desliza si no cabe */
+  #seed-selector{top:calc(max(6px,env(safe-area-inset-top)) + var(--tap) + 10px)!important;
+    left:calc(var(--edge) + 4 * var(--tap) + 3 * var(--gap) + 12px)!important;transform:none!important;flex-wrap:nowrap!important;justify-content:flex-start!important;
+    overflow-x:auto;scrollbar-width:none;touch-action:pan-x;box-sizing:border-box;
+    max-width:calc(100vw - (var(--edge) + 4 * var(--tap) + 3 * var(--gap) + 12px) - clamp(52px,18vh,130px) - 50px)!important}
+  #seed-selector button{min-width:var(--tap)!important;min-height:var(--tap)!important;flex-shrink:0}
+  /* Pantallas bajas (menos de 400 px): menos cosas a la vez */
+  /* Reloj y Dormir en una fila para dejar sitio al minimapa debajo */
+  #kid-clock{flex-direction:row!important;align-items:center!important}
+  #kid-clock > div{padding:6px 10px!important;font-size:16px!important}
+  #kid-clock button{min-width:0!important;padding:0 12px!important;font-size:16px!important}
+  /* Herramientas a la derecha de la fila izquierda, no en el centro (así no pisan «Ayuda») */
+  #tools{left:calc(var(--edge) + 4 * var(--tap) + 3 * var(--gap) + 14px)!important;transform:none!important}
+  /* En móvil las herramientas se recogen: solo la elegida, al tocarla se abren las demás */
+  @media (max-height:399px),(max-width:999px){
+    #tools:not(.open) > :not(.sel){display:none!important}
+    #tools.open{background:rgba(0,0,0,.6);padding:6px;border-radius:16px;z-index:22}
+  }
+  @media (max-height:399px){
+    #help{display:none}
+    #context-actions{gap:4px!important}
+    /* Si hay una acción del juego (comprar, sígueme...), el reto de mates espera */
+    #context-actions:has(> button:not(.learn-ctx):not([hidden])) > .learn-ctx{display:none!important}
+    #context-actions > button{min-height:48px!important;padding-top:0!important;padding-bottom:0!important;font-size:17px!important}
+  }
+  .kid-dialog{box-sizing:border-box;width:min(94vw,640px);max-height:94vh;overflow:auto;padding:14px 16px;border:0;border-radius:20px;
     background:#fffdf5;color:#172234;font:18px system-ui,sans-serif}
   .kid-dialog::backdrop{background:rgba(10,20,35,.6)}
   .kid-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:21px}
   .kid-head b{flex:1}
   .kid-x{width:56px;height:56px;border:0;border-radius:14px;background:#e6e8ee;font-size:24px}
   .kid-list{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .kid-list button{min-height:60px;border:0;border-radius:14px;background:#e3ecf7;color:#172234;font:700 18px system-ui,sans-serif;text-align:left;padding:4px 12px}
+  .kid-list button{min-height:56px;border:0;border-radius:14px;background:#e3ecf7;color:#172234;font:700 18px system-ui,sans-serif;text-align:left;padding:4px 12px}
   .kid-list button span{font-size:24px;margin-right:4px}
   .kid-list button.danger{background:#fde2e2;color:#8a1c1c;grid-column:1/-1}
   .kid-help-body p{margin:4px 0 8px;line-height:1.35}
-  .kid-ok{display:block;width:100%;min-height:58px;border:0;border-radius:14px;background:#2e9d57;color:#fff;font:800 20px system-ui,sans-serif}
+  .kid-ok{display:block;width:100%;min-height:56px;border:0;border-radius:14px;background:#2e9d57;color:#fff;font:800 20px system-ui,sans-serif}
   .kid-inline-help{background:#3d5afe!important;color:#fff!important;font-weight:800}
   /* Textos mínimos de 16 px en inicio */
   .lobby .settings .choice button{font-size:16px!important}
   .lobby label,.lobby p{font-size:16px}
+  @media (orientation:landscape){
+    .kid-dialog{width:min(96vw,820px)}
+    .kid-help-body{display:grid;grid-template-columns:1fr 1fr;column-gap:18px}
+  }
   @media (max-height:500px){
-    .kid-dialog{padding:10px 14px}
-    .kid-help-body p{margin:2px 0 6px}
+    .kid-dialog{padding:8px 12px}
+    .kid-head{margin-bottom:4px}
+    .kid-help-body p{margin:2px 0 6px;font-size:16px}
   }
   `;
   document.head.appendChild(s);

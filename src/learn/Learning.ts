@@ -97,7 +97,9 @@ export class Learning {
     const fam = g.family as { davidPos?: THREE.Vector3; juncalPos?: THREE.Vector3 };
     this.familyWho = near(fam.davidPos, 4) && (this.cooldown.David ?? 0) <= 0 ? 'David'
       : near(fam.juncalPos, 4) && (this.cooldown.Juncal ?? 0) <= 0 ? 'Juncal' : null;
-    this.familyBtn.hidden = !this.familyWho;
+    this.familyBtn.hidden = !this.familyWho || !!this.doorKey;
+    // Un solo reto a la vez: candado, luego familia, luego tablón.
+    if (this.doorKey || this.familyWho) this.boardBtn.hidden = true;
     if (this.familyWho) this.familyBtn.textContent = `🧮 Reto de ${this.familyWho}: +8 🪙`;
 
     // Un aviso por partida si no ha hecho el reto del día.

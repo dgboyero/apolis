@@ -33,6 +33,9 @@ const MINI_BLOCKS = 64;
 const REDRAW = 0.25;
 const DISCOVER_RADIUS = 24;
 const STYLE_ID = 'map-styles';
+// Modo del mapa: cerrado, pequeño (minimapa) o grande. Se recuerda, la primera vez cerrado.
+type MapMode = 'closed' | 'small' | 'big';
+const MODE_KEY = 'apolis.mapMode';
 // Lugares que se mueven o que ya se ven como aldea: no son sitios para descubrir.
 const SKIP_PLACES = new Set(['village', 'santa', 'shop_armor', 'shop_tools', 'shop_food']);
 
@@ -80,6 +83,12 @@ export class MapView {
 
   private readonly discovered = new Set<string>();
   private visible = false;
+  private mode: MapMode = loadMode();
+  private beforeBig: MapMode = 'closed';
+  private zoom = 1;
+  private readonly pinch = new Map<number, [number, number]>();
+  private pinchStart = 0;
+  private pinchZoom = 1;
   private redrawTimer = 0;
   private discoverTimer = 0;
   private bigTimer = 0;
@@ -122,13 +131,19 @@ export class MapView {
     this.button.textContent = '🗺️';
     this.button.title = 'Mapa';
     this.button.hidden = true;
-    for (const el of [this.mini, this.button]) {
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.open();
-      });
-    }
+    // Un solo botón que cicla: cerrado, pequeño y grande. Tocar el minimapa lo abre en grande.
+    this.button.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.setMode(this.mode === 'closed' ? 'small' : this.mode === 'small' ? 'big' : 'closed');
+      // Por el botón el ciclo sigue: al cerrar el grande queda cerrado. Desde el minimapa vuelve al pequeño.
+      if (this.mode === 'big') this.beforeBig = 'closed';
+    });
+    this.mini.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.open();
+    });
     hud.append(this.mini, this.button);
 
     this.overlay = document.createElement('div');
@@ -143,13 +158,45 @@ export class MapView {
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'map-close';
-    close.textContent = 'Cerrar';
+    close.textContent = '✕ Cerrar';
+    close.setAttribute('aria-label', 'Cerrar el mapa');
     close.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.close();
     });
-    side.append(title, close);
+    const zoomRow = document.createElement('div');
+    zoomRow.className = 'map-zoom';
+    const zoomBtn = (text: string, label: string, f: number) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.setAttribute('aria-label', label);
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.setZoom(this.zoom * f);
+      });
+      return b;
+    };
+    zoomRow.append(zoomBtn('−', 'Alejar', 1 / 1.6), zoomBtn('+', 'Acercar', 1.6));
+    side.append(title, zoomRow, close);
+    // Pellizco con dos dedos para acercar o alejar.
+    this.big.addEventListener('pointerdown', (e) => {
+      this.pinch.set(e.pointerId, [e.clientX, e.clientY]);
+      if (this.pinch.size === 2) {
+        this.pinchStart = this.pinchDistance();
+        this.pinchZoom = this.zoom;
+      }
+    });
+    this.big.addEventListener('pointermove', (e) => {
+      if (!this.pinch.has(e.pointerId)) return;
+      this.pinch.set(e.pointerId, [e.clientX, e.clientY]);
+      if (this.pinch.size === 2 && this.pinchStart > 0) this.setZoom(this.pinchZoom * (this.pinchDistance() / this.pinchStart));
+    });
+    for (const name of ['pointerup', 'pointercancel', 'pointerleave']) {
+      this.big.addEventListener(name, (e) => this.pinch.delete((e as PointerEvent).pointerId));
+    }
     this.overlay.append(this.big, side);
     // Que ningún toque llegue al juego mientras el mapa está abierto.
     this.overlay.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -158,10 +205,7 @@ export class MapView {
     addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (e.code === 'Escape' && this.isOpen) this.close();
-      else if (e.code === 'KeyM' && this.visible) {
-        if (this.isOpen) this.close();
-        else this.open();
-      }
+      else if (e.code === 'KeyM' && this.visible) this.setMode(this.mode === 'closed' ? 'small' : this.mode === 'small' ? 'big' : 'closed');
     });
     addEventListener('resize', () => {
       if (this.isOpen) this.drawBig();
@@ -172,16 +216,53 @@ export class MapView {
     return !this.overlay.hidden;
   }
 
-  open(): void {
-    if (!this.visible || this.isOpen) return;
-    if (document.pointerLockElement) document.exitPointerLock();
-    this.overlay.hidden = false;
-    this.bigTimer = REDRAW;
-    this.drawBig();
+  get currentMode(): MapMode {
+    return this.mode;
   }
 
+  open(): void {
+    if (!this.visible || this.isOpen) return;
+    this.setMode('big');
+  }
+
+  // Al cerrar el grande se vuelve a como estaba antes (pequeño o cerrado).
   close(): void {
-    this.overlay.hidden = true;
+    if (this.mode === 'big') this.setMode(this.beforeBig);
+  }
+
+  setMode(mode: MapMode): void {
+    if (mode === 'big' && this.mode !== 'big') this.beforeBig = this.mode === 'small' ? 'small' : 'closed';
+    this.mode = mode;
+    try {
+      localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      // Sin guardado se puede jugar igual.
+    }
+    this.applyMode();
+  }
+
+  private applyMode(): void {
+    const big = this.visible && this.mode === 'big';
+    if (big && this.overlay.hidden) {
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.overlay.hidden = false;
+      this.bigTimer = REDRAW;
+      this.drawBig();
+    } else if (!big) this.overlay.hidden = true;
+    this.mini.hidden = !this.visible || this.mode !== 'small';
+    this.button.hidden = !this.visible;
+    this.button.classList.toggle('on', this.mode !== 'closed');
+    this.redrawTimer = 0;
+  }
+
+  private setZoom(z: number): void {
+    this.zoom = Math.max(1, Math.min(6, z));
+    if (this.isOpen) this.drawBig();
+  }
+
+  private pinchDistance(): number {
+    const [a, b] = [...this.pinch.values()];
+    return a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : 0;
   }
 
   // Llamar cada frame. playing: si se está jugando (muestra u oculta el minimapa y el botón).
@@ -189,10 +270,7 @@ export class MapView {
     const t0 = performance.now();
     if (playing !== this.visible) {
       this.visible = playing;
-      this.mini.hidden = !playing;
-      this.button.hidden = !playing;
-      if (!playing) this.close();
-      this.redrawTimer = 0;
+      this.applyMode();
     }
     if (this.rebuildRow >= 0) this.rebuildStep();
     if (this.dirty) this.flush();
@@ -201,7 +279,7 @@ export class MapView {
         this.discoverTimer = 1;
         this.discover();
       }
-      if ((this.redrawTimer -= dt) <= 0) {
+      if (this.mode === 'small' && (this.redrawTimer -= dt) <= 0) {
         this.redrawTimer = REDRAW;
         this.drawMini();
       }
@@ -376,29 +454,37 @@ export class MapView {
   }
 
   private drawBig(): void {
-    const side = innerWidth > innerHeight ? 190 : 0;
+    const side = innerWidth > innerHeight ? 170 : 0;
     const size = Math.max(160, Math.min(innerHeight - 24, innerWidth - side - 24));
     this.big.style.width = this.big.style.height = `${size}px`;
     const ratio = this.fitCanvas(this.big, size);
     const c = this.bigCtx;
     const w = this.big.width;
-    const k = w / SIZE_X;
+    // Con zoom se ve una parte del mundo centrada en el jugador.
+    const view = SIZE_X / this.zoom;
+    const pos0 = this.deps.player.pos;
+    const left = Math.max(0, Math.min(SIZE_X - view, pos0.x - view / 2));
+    const top = Math.max(0, Math.min(SIZE_Z - view, pos0.z - view / 2));
+    const k = w / view;
     c.imageSmoothingEnabled = false;
-    c.drawImage(this.terrainCanvas, 0, 0, w, w);
+    c.fillStyle = '#16324a';
+    c.fillRect(0, 0, w, w);
+    c.drawImage(this.terrainCanvas, left, top, view, view, 0, 0, w, w);
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     const iconSize = Math.round(Math.max(16, Math.min(24, size / 18)) * ratio);
     const textSize = Math.round(13 * ratio);
     const markers = this.markers();
     c.font = `${iconSize}px system-ui, sans-serif`;
+    const X = (x: number) => (x - left) * k, Z = (z: number) => (z - top) * k;
     for (const m of markers) {
-      if (m.icon) c.fillText(m.icon, m.x * k, m.z * k);
-      else this.dot(c, m.x * k, m.z * k, 8 * ratio, m.color);
+      if (m.icon) c.fillText(m.icon, X(m.x), Z(m.z));
+      else this.dot(c, X(m.x), Z(m.z), 8 * ratio, m.color);
     }
     const pos = this.deps.player.pos;
     const me = this.deps.me();
     const color = css(PLAYER_COLORS[me.color] ?? PLAYER_COLORS[0]);
-    this.arrow(c, pos.x * k, pos.z * k, 13 * ratio, color);
+    this.arrow(c, X(pos.x), Z(pos.z), 13 * ratio, color);
     // Nombres: primero el tuyo y luego del más importante al menos. Si uno pisa a otro, se prueba encima y si no, se omite.
     const taken: Array<[number, number, number, number]> = [];
     const place = (text: string, x: number, y: number, up: number, fill: string, px: number): void => {
@@ -412,10 +498,11 @@ export class MapView {
         return;
       }
     };
-    place(`${me.name} (tú)`, pos.x * k, pos.z * k + 22 * ratio, pos.z * k - 22 * ratio, '#fff', Math.round(15 * ratio));
+    place(`${me.name} (tú)`, X(pos.x), Z(pos.z) + 22 * ratio, Z(pos.z) - 22 * ratio, '#fff', Math.round(15 * ratio));
     for (let i = markers.length - 1; i >= 0; i--) {
       const m = markers[i];
-      const mx = m.x * k, mz = m.z * k;
+      const mx = X(m.x), mz = Z(m.z);
+      if (mx < 0 || mz < 0 || mx > w || mz > w) continue;
       place(m.label, mx, mz + iconSize * 0.85, mz - iconSize * 0.85, m.icon ? '#fff' : m.color, textSize);
     }
     c.font = `bold ${Math.round(16 * ratio)}px system-ui, sans-serif`;
@@ -460,6 +547,16 @@ export class MapView {
   }
 }
 
+function loadMode(): MapMode {
+  try {
+    const m = localStorage.getItem(MODE_KEY);
+    // El grande no se abre solo al entrar: vuelve como pequeño.
+    return m === 'small' || m === 'big' ? 'small' : 'closed';
+  } catch {
+    return 'closed';
+  }
+}
+
 function injectStyles(): void {
   if (document.getElementById(STYLE_ID)) return;
   const style = document.createElement('style');
@@ -485,8 +582,14 @@ function injectStyles(): void {
     #map-overlay canvas{border-radius:12px;border:3px solid #fff;image-rendering:pixelated}
     .map-side{display:flex;flex-direction:column;align-items:center;gap:16px;color:#fff;font:700 20px system-ui,sans-serif;
       text-align:center;width:160px}
-    .map-close{min-width:150px;min-height:64px;border-radius:16px;border:3px solid #fff;background:#2e7d32;color:#fff;
+    .map-close{min-width:150px;min-height:64px;border-radius:16px;border:3px solid #fff;background:#c0392b;color:#fff;
       font:800 22px system-ui,sans-serif;touch-action:manipulation;cursor:pointer}
+    .map-zoom{display:flex;gap:10px}
+    .map-zoom button{width:64px;height:64px;border-radius:16px;border:3px solid #fff;background:#3d5afe;color:#fff;
+      font:800 32px system-ui,sans-serif;touch-action:manipulation;cursor:pointer}
+    #map-overlay canvas{touch-action:none}
+    #minimap{opacity:.85}
+    #btn-map.on{background:rgba(61,90,254,.85)}
     @media (orientation:portrait){#map-overlay{flex-direction:column}}
   `;
   document.head.appendChild(style);
