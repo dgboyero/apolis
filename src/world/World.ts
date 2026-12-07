@@ -43,6 +43,13 @@ export class World {
     return BLOCKS[this.get(x, y, z)].solid;
   }
 
+  // Sustituye el mundo entero (partida guardada o recibida por red) y avisa una sola vez.
+  loadData(buf: Uint8Array): void {
+    if (buf.length !== this.data.length) return;
+    this.data.set(buf);
+    this.listeners.forEach((l) => l(0, 0, 0, this.get(0, 0, 0), 'system'));
+  }
+
   onChange(fn: (x: number, y: number, z: number, b: Block, source: ChangeSource) => void): void {
     this.listeners.push(fn);
   }

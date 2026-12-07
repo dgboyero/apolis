@@ -1,0 +1,96 @@
+import * as THREE from 'three';
+import { Block, BLOCKS } from '../world/blocks';
+import type { World } from '../world/World';
+import { isCrop, voxelIndex, voxelPosition } from './Farming';
+
+type CropBlock = Block.CropSeed | Block.CropSprout | Block.CropRipe;
+
+export class CropMesh {
+  readonly group = new THREE.Group();
+
+  private readonly seedGeometry = new THREE.BoxGeometry(0.4, 0.4, 0.4);
+  private readonly plantGeometry = new THREE.PlaneGeometry(0.8, 0.8);
+  private readonly materials = {
+    [Block.CropSeed]: new THREE.MeshLambertMaterial({ color: BLOCKS[Block.CropSeed].color }),
+    [Block.CropSprout]: new THREE.MeshLambertMaterial({
+      color: BLOCKS[Block.CropSprout].color,
+      side: THREE.DoubleSide,
+    }),
+    [Block.CropRipe]: new THREE.MeshLambertMaterial({
+      color: BLOCKS[Block.CropRipe].color,
+      side: THREE.DoubleSide,
+    }),
+  };
+
+  private readonly crops = new Map<number, CropBlock>();
+  private readonly dirty = new Set<CropBlock>();
+  private readonly meshes = new Map<CropBlock, THREE.InstancedMesh>();
+  private readonly matrix = new THREE.Matrix4();
+
+  constructor(world: World) {
+    world.data.forEach((value, index) => {
+      const block = value as Block;
+      if (isCrop(block)) this.track(index, block);
+    });
+    world.onChange((x, y, z, block) => this.track(voxelIndex(x, y, z), block));
+    this.update();
+  }
+
+  update(): void {
+    for (const block of this.dirty) this.rebuild(block);
+    this.dirty.clear();
+  }
+
+  private track(index: number, block: Block): void {
+    const previous = this.crops.get(index);
+    const next = isCrop(block) ? block : undefined;
+    if (previous === next) return;
+
+    if (previous !== undefined) this.dirty.add(previous);
+    if (next === undefined) {
+      this.crops.delete(index);
+    } else {
+      this.crops.set(index, next);
+      this.dirty.add(next);
+    }
+  }
+
+  private rebuild(block: CropBlock): void {
+    const previousMesh = this.meshes.get(block);
+    if (previousMesh) {
+      this.group.remove(previousMesh);
+      previousMesh.dispose();
+      this.meshes.delete(block);
+    }
+
+    const positions: number[] = [];
+    for (const [index, stage] of this.crops) {
+      if (stage === block) positions.push(index);
+    }
+    if (positions.length === 0) return;
+
+    const seed = block === Block.CropSeed;
+    const geometry = seed ? this.seedGeometry : this.plantGeometry;
+    const mesh = new THREE.InstancedMesh(geometry, this.materials[block], positions.length * (seed ? 1 : 2));
+
+    let instance = 0;
+    for (const index of positions) {
+      const [x, y, z] = voxelPosition(index);
+      if (seed) {
+        this.matrix.makeTranslation(x + 0.5, y + 0.2, z + 0.5);
+        mesh.setMatrixAt(instance++, this.matrix);
+      } else {
+        for (const angle of [Math.PI / 4, -Math.PI / 4]) {
+          this.matrix.makeRotationY(angle);
+          this.matrix.setPosition(x + 0.5, y + 0.4, z + 0.5);
+          mesh.setMatrixAt(instance++, this.matrix);
+        }
+      }
+    }
+
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    this.meshes.set(block, mesh);
+    this.group.add(mesh);
+  }
+}

@@ -15,6 +15,8 @@ export class Player {
   yaw = 0;
   pitch = 0;
   onGround = false;
+  // Velocidad del último aterrizaje (para el daño por caída).
+  landingSpeed = 0;
 
   constructor(private world: World) {}
 
@@ -64,7 +66,10 @@ export class Player {
         if (this.collides(this.pos)) {
           this.pos[axis] = old;
           if (axis === 'y') {
-            if (this.vel.y < 0) this.onGround = true;
+            if (this.vel.y < 0) {
+              if (this.vel.y < -1) this.landingSpeed = -this.vel.y;
+              this.onGround = true;
+            }
             this.vel.y = 0;
           }
         }

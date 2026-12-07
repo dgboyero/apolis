@@ -3,7 +3,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; touch-
 #hud { position: fixed; inset: 0; pointer-events: none; }
 #crosshair { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #fff; font-size: 28px; text-shadow: 0 0 3px #000; }
 #hotbar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto; }
-#hotbar .slot { width: 46px; height: 46px; border: 3px solid rgba(0,0,0,.5); border-radius: 6px; }
+#hotbar .slot { width: 56px; height: 56px; border: 3px solid rgba(0,0,0,.5); border-radius: 6px; position: relative; }
+#hotbar .slot.empty { opacity: 0.45; }
+#hotbar .slot-count { position: absolute; top: 2px; right: 4px; color: #fff; font-size: 14px; font-weight: 700; text-shadow: 0 1px 3px #000; pointer-events: none; }
 #hotbar .slot.sel { border-color: #fff; }
 #help { position: absolute; top: 8px; left: 8px; color: #fff; font-size: 12px; text-shadow: 0 0 3px #000; }
 #touch { display: none; }
@@ -14,5 +16,30 @@ body.touch #help { display: none; }
 #buttons { position: fixed; right: 24px; bottom: 90px; display: grid; grid-template-columns: 70px 70px; gap: 12px; }
 #buttons button { width: 70px; height: 70px; border-radius: 50%; border: 2px solid rgba(255,255,255,.5); background: rgba(0,0,0,.35); color: #fff; font-size: 28px; }
 #btn-jump { grid-column: 1 / span 2; justify-self: center; }
-#start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.4); }
-#start-btn { font-size: 32px; padding: 16px 48px; border-radius: 12px; border: none; background: #5cb85c; color: #fff; }
+
+/* Modo elegido en el inicio: el botón suelto de creativo no hace falta */
+#btn-creative { display: none; }
+#help { top: auto; bottom: 80px; }
+#hearts { position: absolute; top: 10px; left: 10px; color: #e53935; font-size: 22px; letter-spacing: 1px; text-shadow: 0 0 3px #000; }
+#message { position: absolute; top: 30%; width: 100%; text-align: center; color: #fff; font-size: 30px; font-weight: 700; text-shadow: 0 0 6px #000; }
+#tools { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; pointer-events: auto; }
+#tools button { position: relative; width: 56px; height: 56px; border-radius: 12px; border: 2px solid rgba(255,255,255,.5); background: rgba(0,0,0,.4); font-size: 26px; padding: 0; }
+#tools button.sel { border-color: #fff; background: rgba(92,184,92,.8); }
+#tools small { position: absolute; bottom: 1px; left: 0; right: 0; font-size: 10px; color: #fff; }
+#crops { color: #fff; font-size: 20px; background: rgba(0,0,0,.4); padding: 10px; border-radius: 12px; }
+#new-world-btn { position: absolute; top: 44px; left: 10px; min-height: 40px; border-radius: 10px; border: 2px solid rgba(255,255,255,.5); background: rgba(0,0,0,.4); color: #fff; pointer-events: auto; }
+#start { position: fixed; inset: 0; z-index: 30; display: flex; overflow: auto; padding: 16px; background: #193047; touch-action: pan-y; }
+#start[hidden], #net-status:empty, .lobby [data-message]:empty, .lobby [data-room-code]:empty { display: none; }
+html:has(#start:not([hidden])), body:has(#start:not([hidden])) { touch-action: auto; }
+.lobby { box-sizing: border-box; margin: auto; width: min(100%, 420px); padding: 20px; border-radius: 20px; background: #fff; color: #172234; }
+.lobby h1 { margin: 0 0 12px; }
+.lobby input, .lobby button { box-sizing: border-box; width: 100%; min-height: 56px; margin: 4px 0; padding: 8px 12px; border-radius: 10px; font: inherit; }
+.lobby input { border: 2px solid #718094; user-select: text; -webkit-user-select: text; }
+.lobby button { border: 0; background: #205b40; color: #fff; font-weight: 700; }
+.lobby button:disabled { opacity: .65; }
+.lobby [data-room-code] { display: block; margin: 8px 0; font-size: 2.5rem; letter-spacing: .16em; }
+.settings p { margin: 10px 0 2px; font-weight: 700; }
+.settings .choice { display: flex; gap: 4px; }
+.lobby .settings .choice button { flex: 1; min-height: 48px; margin: 0; padding: 4px; background: #d9e2ec; color: #172234; font-size: 14px; }
+.lobby .settings .choice button.sel { background: #f0a500; color: #172234; }
+#net-status { position: fixed; z-index: 31; bottom: 8px; right: 12px; max-width: min(75vw, 320px); padding: 8px 12px; border-radius: 10px; background: #172234; color: #fff; pointer-events: none; }

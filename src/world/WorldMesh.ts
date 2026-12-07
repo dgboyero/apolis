@@ -20,7 +20,12 @@ export class WorldMesh {
         new THREE.MeshLambertMaterial({ color: info.color, transparent: b === Block.Water, opacity: b === Block.Water ? 0.7 : 1 }),
       );
     }
-    world.onChange(() => this.rebuild());
+    let pending = false;
+    world.onChange(() => {
+      if (pending) return;
+      pending = true;
+      queueMicrotask(() => { pending = false; this.rebuild(); });
+    });
     this.rebuild();
   }
 
@@ -34,13 +39,14 @@ export class WorldMesh {
   }
 
   rebuild(): void {
+    for (const c of this.group.children) if (c instanceof THREE.InstancedMesh) c.dispose();
     this.group.clear();
     const buckets = new Map<Block, number[]>();
     for (let y = 0; y < HEIGHT; y++)
       for (let z = 0; z < SIZE_Z; z++)
         for (let x = 0; x < SIZE_X; x++) {
           const b = this.world.get(x, y, z);
-          if (b === Block.Air || !this.exposed(x, y, z, b)) continue;
+          if (b === Block.Air || b >= Block.CropSeed || !this.exposed(x, y, z, b)) continue;
           let arr = buckets.get(b);
           if (!arr) buckets.set(b, (arr = []));
           arr.push(x, y, z);

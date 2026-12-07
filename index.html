@@ -16,6 +16,15 @@
     <div id="hud">
       <div id="crosshair">+</div>
       <div id="hotbar"></div>
+      <div id="hearts"></div>
+      <div id="message"></div>
+      <div id="tools">
+        <button data-tool="hand" class="sel" title="Poner bloques">✋</button>
+        <button data-tool="hoe" title="Azada: arar la tierra">⛏️<small>arar</small></button>
+        <button data-tool="seeds" title="Semillas">🌱<small id="seed-count">0</small></button>
+        <button data-tool="can" title="Regadera">💧<small>regar</small></button>
+        <span id="crops" title="Cosecha">🌾 <b id="crop-count">0</b></span>
+      </div>
       <div id="help">PC: WASD mover, ratón mirar, espacio saltar, clic izq romper, clic der poner, 1-8 bloque</div>
     </div>
     <div id="touch">
@@ -26,7 +35,8 @@
         <button id="btn-jump">⤒</button>
       </div>
     </div>
-    <div id="start"><button id="start-btn">Jugar</button></div>
+    <div id="start"></div>
+    <div id="net-status" role="status" aria-live="polite"></div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
