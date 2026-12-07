@@ -55,6 +55,10 @@ export class ShippingBin {
   private readonly summaryEl: HTMLParagraphElement;
   private readonly listEl: HTMLDivElement;
 
+  get isOpen(): boolean {
+    return this.panelOpen;
+  }
+
   constructor(private readonly ctx: GameContext) {
     this.position.copy(this.findBinPosition());
     this.coinEmblem = this.buildMesh();

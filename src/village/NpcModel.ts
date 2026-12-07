@@ -180,9 +180,9 @@ export class SpeechBubble {
     this.el.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.35)';
     this.el.style.pointerEvents = 'none';
     this.el.style.transform = 'translate(-50%, -100%)';
-    this.el.style.zIndex = '12';
+    // Por debajo de los botones del HUD: sin z-index y al principio del HUD, así cualquier botón lo tapa.
     this.el.style.display = 'none';
-    hud.appendChild(this.el);
+    hud.prepend(this.el);
   }
 
   get active(): boolean {
@@ -203,6 +203,14 @@ export class SpeechBubble {
       this.el.style.borderColor = '#172234';
       this.el.style.fontSize = '18px';
     }
+  }
+
+  // Si el personaje se ve ahora en pantalla (para no repetir el mismo texto en un aviso).
+  isOnScreen(anchorPos: THREE.Vector3, camera: THREE.PerspectiveCamera): boolean {
+    this.projected.copy(anchorPos);
+    this.projected.y += 2.55;
+    this.projected.project(camera);
+    return Math.abs(this.projected.x) <= 1 && Math.abs(this.projected.y) <= 1 && this.projected.z >= -1 && this.projected.z <= 1;
   }
 
   update(dt: number, anchorPos: THREE.Vector3, camera: THREE.PerspectiveCamera): void {

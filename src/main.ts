@@ -427,7 +427,7 @@ function checkFightTarget(dt: number): void {
   fightBtn.hidden = !fightTarget;
 }
 
-// Con una tienda o la mochila abiertas el jugador no se mueve ni rompe bloques.
+// Con una tienda, la mochila o la caja de venta abiertas el jugador no se mueve ni rompe bloques.
 // Capítulos de otros géneros. El mundo se congela mientras se juega uno.
 let inChapter = false;
 const ORE_LOOT: Record<string, Block> = {
@@ -538,7 +538,7 @@ function updateMood(dt: number): void {
   audio.setMood(dungeon ? 'dungeon' : xmas ? 'christmas' : dayNight.isNight ? 'night' : near('village', 30) ? 'village' : 'day');
 }
 
-const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen);
+const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
 input.onSelect = (i) => {

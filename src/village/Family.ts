@@ -587,7 +587,9 @@ export class Family {
     this.davidScoldCount += 1;
     this.behaviorScore = Math.max(-10, this.behaviorScore - 2);
     this.davidBubble.show(text, 4.5);
-    this.ctx.say(`David: ${text}`);
+    // Una sola bronca: en el globo si David se ve, si no en el aviso.
+    this.ctx.camera.updateMatrixWorld();
+    if (!this.davidBubble.isOnScreen(this.davidPos, this.ctx.camera)) this.ctx.say(`David: ${text}`);
   }
 
   private updateJuncal(dt: number): void {
