@@ -868,6 +868,15 @@ export async function playPlatformer(
     document.addEventListener('visibilitychange', resetInputs, { signal });
 
     debugHook('__apolisChapter', {
+      // Pruebas: estado para que un bot decida cuándo saltar (la entrada va por toques).
+      state: () => ({
+        x: position.x, y: position.y, z: position.z, vy: velocity.y, yaw,
+        grounded: grounded ? route.indexOf(grounded) : -2, onWall: grounded ? walls.indexOf(grounded) : -1,
+        jumpsUsed, lives, coins, stars, outcome, elapsed, clock,
+        route: route.map((p) => ({ x: p.x, y: p.y, z: p.piece[2], w: p.piece[3], d: p.piece[4], kind: p.kind, active: p.active, fall: p.fallTime })),
+        walls: walls.map((p) => ({ x: p.x, y: p.y, z: p.piece[2], w: p.piece[3], d: p.piece[4] })),
+        patrols: patrols.map((q) => ({ i: route.indexOf(q.platform), x: q.platform.x + q.group.position.x, z: q.platform.piece[2] + q.group.position.z, alive: q.group.visible })),
+      }),
       // Pruebas: deja al jugador encima de la meta para comprobar el final.
       goal: () => {
         const g = platforms.find((p) => p.kind === 'goal');

@@ -27,7 +27,8 @@ const PORTALS: PortalDef[] = [
 ];
 
 const PROGRESS_KEY = 'apolis.chapters';
-const NEAR = 2.6;
+// Distancia para que salga «Entrar»: algo más amplia para que el niño no tenga que pegarse al marco.
+const NEAR = 3;
 
 export interface ChapterProgress {
   platform: number; // último nivel de saltos ganado (0 a 3)
@@ -133,6 +134,7 @@ export class Chapters {
         for (let y = sy; y < Math.min(HEIGHT, sy + 7); y++) world.set(x, y, z, Block.Air, false);
       }
     }
+    this.addSteps(sx, sy, sz, true);
     this.spots = PORTALS.map((def, i) => {
       const px = sx - 6 + i * 6;
       // Marco de 5 de ancho y 5 de alto, hueco de 3 x 4.
@@ -149,6 +151,32 @@ export class Chapters {
     this.makeSurfaces();
   }
 
+  // Escalones alrededor de la explanada: podía quedar dos bloques por encima del terreno y no se podía subir andando.
+  // Rellena huecos y, en un mundo nuevo (carve), también rebaja lo que quede muy alto alrededor.
+  // En partidas guardadas solo rellena, para no romper nada que haya construido el niño. Devuelve si ha cambiado algo.
+  private addSteps(sx: number, sy: number, sz: number, carve = false): boolean {
+    const { world } = this.ctx;
+    let changed = false;
+    for (let x = sx - 12; x <= sx + 12; x++) {
+      for (let z = sz - 5; z <= sz + 5; z++) {
+        const d = Math.max(Math.max(0, Math.abs(x - sx) - 9), Math.max(0, Math.abs(z - sz) - 2));
+        if (d === 0 || x < 1 || z < 1 || x >= SIZE_X - 1 || z >= SIZE_Z - 1) continue;
+        const want = sy - d;
+        const h = world.surfaceHeight(x, z);
+        if (carve && h > sy + d) {
+          for (let y = sy + d; y < Math.min(HEIGHT, h); y++) world.set(x, y, z, Block.Air, false);
+          world.set(x, sy + d - 1, z, Block.Grass, false);
+          changed = true;
+          continue;
+        }
+        if (h >= want) continue;
+        for (let y = Math.max(1, h - 1); y < want; y++) world.set(x, y, z, y === want - 1 ? Block.Grass : Block.Dirt, false);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   restore(data: unknown): boolean {
     if (!Array.isArray(data) || data.length !== PORTALS.length) return false;
     const spots: THREE.Vector3[] = [];
@@ -157,6 +185,11 @@ export class Chapters {
       spots.push(new THREE.Vector3(p[0], p[1], p[2]));
     }
     this.spots = spots;
+    // Mundos guardados antes de los escalones: se añaden ahora (el primer portal está 6 a la izquierda del centro).
+    const [first] = spots;
+    if (first && this.addSteps(Math.round(first.x - 0.5) + 6, Math.round(first.y), Math.round(first.z - 0.5))) {
+      this.ctx.world.loadData(this.ctx.world.data.slice());
+    }
     this.makeSurfaces();
     return true;
   }
@@ -310,6 +343,9 @@ function injectStyles(): void {
     .chapter-menu button:disabled{background:#555;color:#bbb}
     .chapter-menu .chapter-close{background:#777}
     @media (max-height:500px){.chapter-menu{display:grid;grid-template-columns:1fr 1fr}.chapter-menu h2,.chapter-menu .chapter-close{grid-column:1/-1}}
+    /* Móvil en horizontal: tres columnas para que quepan todos y el botón Cerrar sin desplazar. */
+    @media (max-height:500px) and (min-width:640px){.chapter-menu{width:min(94vw,640px);grid-template-columns:1fr 1fr 1fr;padding:12px}
+      .chapter-menu button{font-size:17px;padding:0 6px}}
   `;
   document.head.appendChild(style);
 }

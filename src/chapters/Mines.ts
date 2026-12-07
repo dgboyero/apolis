@@ -1,3 +1,5 @@
+import { debugHook } from '../game/debugHook';
+
 type Pickaxe = 'none' | 'wood' | 'stone' | 'iron';
 type Outcome = 'exit' | 'fainted';
 type Mineral = 'coal' | 'copper' | 'iron' | 'gold' | 'lapis' | 'red_gem' | 'diamond' | 'geode';
@@ -18,6 +20,7 @@ interface Creature extends Point {
   next: number;
   phase: number;
   flash: number;
+  rest: number;
 }
 
 interface Floor {
@@ -40,9 +43,13 @@ const SOUTH: Point = { x: 0, y: 1 };
 const WEST: Point = { x: -1, y: 0 };
 const NORTH: Point = { x: 0, y: -1 };
 
+// Golpes por roca: pocos, que un niño de 9 años no se aburra (antes 4, 4, 3 y 2).
 const ROCK_HEALTH: Record<Pickaxe, number> = {
-  none: 4, wood: 4, stone: 3, iron: 2,
+  none: 3, wood: 2, stone: 2, iron: 1,
 };
+// Energía que quita un bicho al tocarte y lo que se queda quieto después (para poder escapar).
+const CREATURE_DAMAGE = 5;
+const CREATURE_REST = 2;
 
 const ORES: ReadonlyArray<{
   id: Mineral;
@@ -276,6 +283,7 @@ function makeFloor(depth: number, hitCount: number): Floor {
       next: cell,
       phase: Math.random() * Math.PI * 2,
       flash: 0,
+      rest: 0,
     };
   });
 
@@ -364,6 +372,12 @@ function drawTerrain(ctx: CanvasRenderingContext2D, floor: Floor, depth: number)
       if (ore) rect(ctx, ore.color, x + 8, y + 6, 3, 3);
       if (rock.health < maxHealth) rect(ctx, '#42384e', x + 6, y + 9, 4, 1);
       if (rock.health === 1) rect(ctx, '#42384e', x + 8, y + 10, 1, 3);
+      // Pista: la roca que tapa la escalera tiene una grieta dorada.
+      if (rock.hidesStairs) {
+        rect(ctx, '#f4cd87', x + 5, y + 3, 1, 4);
+        rect(ctx, '#f4cd87', x + 6, y + 6, 1, 3);
+        rect(ctx, '#f4cd87', x + 7, y + 8, 2, 1);
+      }
     }
 
     if (cell === floor.chest) {
@@ -488,6 +502,7 @@ export async function playMines(opts: {
       if (finished) return;
       finished = true;
       cancelAnimationFrame(frame);
+      debugHook('__apolisMines', null);
       events.abort();
       clearInput();
       dialog.close();
@@ -533,7 +548,7 @@ export async function playMines(opts: {
       const special = depth === 10 ? 'Lago brillante'
         : depth === 20 ? 'Cueva de cristales'
         : depth === 30 ? 'Sala del gran cofre' : '';
-      const hint = opts.hasPickaxe === 'none' ? 'Puedes romper rocas con la mano.' : 'Busca la escalera bajo una roca.';
+      const hint = 'Rompe la roca con la grieta dorada: debajo está la escalera.';
       say([special, unlocked ? 'Ascensor desbloqueado' : '', special || unlocked ? '' : hint]
         .filter(Boolean).join(' · '));
     }
@@ -560,7 +575,9 @@ export async function playMines(opts: {
         const dy = creature.y - player.y;
         const ahead = dx * facing.x + dy * facing.y;
         const across = Math.abs(dx * facing.y - dy * facing.x);
-        if (ahead >= -0.1 && ahead <= nearest && across <= 0.63) {
+        // Un bicho pegado al minero se golpea mire hacia donde mire.
+        const touching = Math.hypot(dx, dy) < 0.6;
+        if ((touching && !caught) || (ahead >= -0.1 && ahead <= nearest && across <= 0.63)) {
           nearest = ahead;
           caught = creature;
         }
@@ -617,6 +634,10 @@ export async function playMines(opts: {
       }
       for (const creature of floor.creatures) {
         creature.flash = Math.max(0, creature.flash - dt);
+        if (creature.rest > 0) {
+          creature.rest = Math.max(0, creature.rest - dt);
+          continue;
+        }
         let point = center(creature.next);
         let remaining = CREATURE_SPEED[creature.kind] * dt;
         const toCenter = Math.hypot(point.x - creature.x, point.y - creature.y);
@@ -639,7 +660,8 @@ export async function playMines(opts: {
         }
         if (immunity === 0 && Math.hypot(creature.x - player.x, creature.y - player.y) < 0.65) {
           immunity = 1.15;
-          energy = Math.max(0, energy - 8);
+          creature.rest = CREATURE_REST;
+          energy = Math.max(0, energy - CREATURE_DAMAGE);
           progress.value = energy;
           if (energy === 0) {
             finish('fainted');
@@ -694,6 +716,13 @@ export async function playMines(opts: {
       light.addColorStop(1, 'rgba(12, 9, 24, 0.91)');
       draw.fillStyle = light;
       draw.fillRect(0, 0, canvas.width, canvas.height);
+      // La grieta dorada brilla también en la oscuridad para que se vea desde lejos.
+      if (floor.rocks.get(floor.stairs)?.hidesStairs && Math.sin(time * 5) > -0.2) {
+        const sx = (floor.stairs % WIDTH) * TILE;
+        const sy = Math.floor(floor.stairs / WIDTH) * TILE;
+        rect(draw, '#ffd96b', sx + 5, sy + 3, 2, 2);
+        rect(draw, '#fff3c4', sx + 7, sy + 7, 2, 2);
+      }
     }
 
     function tick(now: number): void {
@@ -781,6 +810,15 @@ export async function playMines(opts: {
     for (const unlocked of [...elevator].sort((a, b) => a - b)) {
       lift.add(new Option(`Piso ${unlocked}`, String(unlocked)));
     }
+    // Pruebas: estado para que un bot decida adónde ir (la entrada va por toques).
+    debugHook('__apolisMines', {
+      state: () => ({
+        depth, energy, finished, x: player.x, y: player.y, stairs: floor.stairs,
+        stairsOpen: floor.tiles[floor.stairs] === 'stairs', tiles: floor.tiles.join(','),
+        rocks: [...floor.rocks.keys()], creatures: floor.creatures.map((c) => ({ x: c.x, y: c.y })),
+        loot: { ...loot }, width: WIDTH,
+      }),
+    });
     enterFloor(depth);
     document.body.append(dialog);
     dialog.showModal();
