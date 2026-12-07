@@ -30,6 +30,10 @@ import { FightMode } from './fight/FightMode';
 import { EnergyFight } from './fight/EnergyFight';
 import { buildSeasonal, SeasonalCharacters } from './seasonal/Seasonal';
 import { Bestiary } from './mobs/Bestiary';
+import { Crops } from './farm2/Crops';
+import { Animals } from './farm2/Animals';
+import { ShippingBin } from './farm2/ShippingBin';
+import { Chapters, loadProgress, saveProgress, type ChapterChoice } from './chapters/Chapters';
 import {
   buildStructures, restoreStructures, serializeStructures, spawnPoints, treasures as treasureList,
   type StructuresSave,
@@ -60,8 +64,6 @@ const world = new World(Date.now() % 100000);
 const worldMesh = new WorldMesh(world);
 scene.add(worldMesh.group);
 const farming = new Farming(world);
-const cropMesh = new CropMesh(world);
-scene.add(cropMesh.group);
 
 // Marco que resalta el bloque al que se apunta.
 const highlight = new THREE.LineSegments(
@@ -89,8 +91,11 @@ const hotbar = new InventoryBar(inventory);
 const dayNight = new DayNight(scene, sun, hemi, fog);
 const clockUi = new Clock(dayNight);
 dayNight.onNewDay(() => {
-  farming.onNewDay();
+  // Crops hace crecer cada tipo a su ritmo y seca la tierra regada.
+  crops.onNewDay();
   game?.seasonal?.onNewDay();
+  game?.animals.onNewDay();
+  game?.shippingBin.onNewDay();
 });
 const REACH = 6;
 
@@ -102,6 +107,10 @@ const ctx: GameContext = {
   places: new Map(),
   mount: null,
 };
+// Granja ampliada: cultivos de varios tipos con su color al madurar.
+const crops = new Crops(ctx);
+const cropMesh = new CropMesh(world, (x, y, z) => crops.cropColorAt(x, y, z));
+scene.add(cropMesh.group);
 
 // Módulos de juego: se crean al pulsar Jugar, cuando el mundo ya es el definitivo
 // (partida guardada, mundo nuevo o el del amigo).
@@ -115,6 +124,9 @@ interface Game {
   season: SeasonEvents;
   seasonal: SeasonalCharacters | null;
   bestiary: Bestiary;
+  animals: Animals;
+  shippingBin: ShippingBin;
+  chapters: Chapters;
   treasures: Treasures | null;
   helpers: Helpers | null;
   bosses: Bosses | null;
@@ -150,6 +162,9 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     season: new SeasonEvents(ctx),
     seasonal: guest ? null : new SeasonalCharacters(ctx),
     bestiary: new Bestiary(ctx),
+    animals: new Animals(ctx),
+    shippingBin: new ShippingBin(ctx),
+    chapters: new Chapters(ctx, (choice) => void playChapter(choice)),
   };
   if (save && !guest) {
     village.deserialize(extras.village);
@@ -159,7 +174,11 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     g.helpers?.deserialize(extras.helpers);
     g.bosses?.deserialize(extras.bosses);
     if (extras.seasonal) g.seasonal?.deserialize(extras.seasonal);
+    g.animals.deserialize(extras.animals);
+    g.shippingBin.deserialize(extras.shippingBin);
   }
+  // Portales a los capítulos: una vez por mundo (también en partidas antiguas).
+  if (!guest && !g.chapters.restore(extras.portals)) g.chapters.build();
   applyArmor(ctx);
   inventory.onChange(() => applyArmor(ctx));
   return g;
@@ -305,8 +324,63 @@ function checkFightTarget(dt: number): void {
 }
 
 // Con una tienda o la mochila abiertas el jugador no se mueve ni rompe bloques.
+// Capítulos de otros géneros. El mundo se congela mientras se juega uno.
+let inChapter = false;
+const ORE_LOOT: Record<string, Block> = {
+  coal: Block.CoalOre, copper: Block.CopperOre, iron: Block.IronOre, gold: Block.GoldOre,
+  lapis: Block.LapisOre, red_gem: Block.RedOre, diamond: Block.DiamondOre,
+};
+async function playChapter(choice: ChapterChoice): Promise<void> {
+  if (inChapter || fighting || !game) return;
+  inChapter = true;
+  fightBtn.hidden = true;
+  if (document.pointerLockElement) document.exitPointerLock();
+  const touchEl = document.getElementById('touch');
+  ctx.hud.style.visibility = 'hidden';
+  if (touchEl) touchEl.style.visibility = 'hidden';
+  try {
+    if (choice.kind === 'mines') {
+      const { playMines } = await import('./chapters/Mines');
+      const pick = inventory.count('stone_pickaxe') > 0 ? 'stone' : inventory.count('wood_pickaxe') > 0 ? 'wood' : 'none';
+      const res = await playMines({ startFloor: 1, hasPickaxe: pick, playerColor: '#4d947c' });
+      for (const [id, n] of Object.entries(res.loot)) inventory.add(ORE_LOOT[id] ?? id, n);
+      health.say(res.result === 'fainted' ? '¡Uf! Te sacaron de la mina' : `Has llegado al piso ${res.deepestFloor}`);
+    } else if (choice.kind === 'platform') {
+      const { playPlatformer } = await import('./chapters/Platformer');
+      const level = Math.max(1, Math.min(3, choice.level)) as 1 | 2 | 3;
+      const res = await playPlatformer(renderer, { level, playerColor: '#4d947c' });
+      if (res.coins > 0) inventory.add('coins', res.coins);
+      if (res.result === 'win') {
+        const p = loadProgress();
+        if (level > p.platform) saveProgress({ ...p, platform: level });
+        health.say(`¡Nivel ${level} superado! ${res.coins} monedas`);
+      }
+    } else {
+      const { playRpg } = await import('./chapters/Rpg');
+      const chapter = (choice.level >= 2 ? 2 : 1) as 1 | 2;
+      const res = await playRpg({ chapter, heroName: myName(), heroes: ['hugo', 'iker'] });
+      if (res.coins > 0) inventory.add('coins', res.coins);
+      res.items.forEach((item) => inventory.add(item, 1));
+      if (res.result === 'win') {
+        const p = loadProgress();
+        if (chapter > p.rpg) saveProgress({ ...p, rpg: chapter });
+        health.say(`¡Aventura ${chapter} completada!`);
+      }
+    }
+  } catch (error) {
+    console.warn('Capítulo', error);
+    health.say('No se pudo abrir el capítulo');
+  } finally {
+    renderer.setAnimationLoop(frame);
+    ctx.hud.style.visibility = '';
+    if (touchEl) touchEl.style.visibility = '';
+    clock.getDelta();
+    inChapter = false;
+  }
+}
+
 const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen);
-const blocked = () => !playing || !game || fighting || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
+const blocked = () => !playing || !game || fighting || inChapter || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
 input.onSelect = (i) => {
   if (!panelOpen()) hotbar.select(i);
@@ -322,10 +396,10 @@ input.onBreak = () => {
   if (!hit) return;
   const b = world.get(...hit.hit);
   if (isCrop(b)) {
-    const harvest = farming.harvest(...hit.hit);
+    const harvest = crops.harvest(...hit.hit);
     if (harvest) {
-      inventory.add('crop', harvest.count);
-      inventory.add('seeds', 1);
+      inventory.add(harvest.item, harvest.count);
+      inventory.add(harvest.seed, 1);
       g.family.onHarvest();
     }
     return;
@@ -345,9 +419,7 @@ input.onPlace = () => {
     return farming.water(hx, isCrop(world.get(hx, hy, hz)) ? hy - 1 : hy, hz);
   }
   if (tool === 'seeds') {
-    if (!inventory.creative && inventory.count('seeds') <= 0) return;
-    farming.plant(hx, hy, hz);
-    if (world.get(hx, hy + 1, hz) === Block.CropSeed && !inventory.creative) inventory.remove('seeds', 1);
+    crops.plant(crops.selectedType, hx, hy, hz);
     return;
   }
   const [x, y, z] = hit.prev;
@@ -374,7 +446,7 @@ const collect = (): SaveData => {
   const g = game;
   const pos = g ? g.dragon.getSavePosition() : player.pos;
   const extras: Record<string, unknown> = {
-    time: dayNight.serialize(), farming: farming.serialize(), inventory: inventory.serialize(),
+    time: dayNight.serialize(), farming: farming.serialize(), crops: crops.serialize(), inventory: inventory.serialize(),
   };
   if (g) {
     extras.village = g.village.serialize();
@@ -385,6 +457,9 @@ const collect = (): SaveData => {
     extras.helpers = g.helpers?.serialize();
     extras.bosses = g.bosses?.serialize();
     if (g.seasonal) extras.seasonal = g.seasonal.serialize();
+    extras.animals = g.animals.serialize();
+    extras.shippingBin = g.shippingBin.serialize();
+    extras.portals = g.chapters.serialize();
   }
   return {
     version: 1,
@@ -399,6 +474,7 @@ const savedGame: Promise<SaveData | null> = saveGame.load(SAVE_SLOT).then((s) =>
   if (!s) return null;
   world.loadData(s.world);
   farming.deserialize(s.extras.farming);
+  crops.deserialize(s.extras.crops);
   inventory.deserialize(s.extras.inventory);
   dayNight.deserialize(s.extras.time);
   player.pos.set(s.player.x, s.player.y, s.player.z);
@@ -447,7 +523,8 @@ addEventListener('resize', () => {
 });
 
 const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => {
+function frame(): void {
+  if (inChapter) return;
   const dt = Math.min(clock.getDelta(), 0.05);
   const g = game;
   // En lucha el mundo se congela. Con un panel abierto solo se para el jugador.
@@ -484,6 +561,9 @@ renderer.setAnimationLoop(() => {
     g.season.update(dt);
     g.seasonal?.update(dt);
     g.bestiary.update(dt);
+    g.animals.update(dt);
+    g.shippingBin.update(dt);
+    g.chapters.update(dt, !panelOpen() && !isCapturing(ctx));
     checkFightTarget(dt);
   }
   worldMesh.update(player.pos);
@@ -502,9 +582,10 @@ renderer.setAnimationLoop(() => {
   g?.crafting.update(dt, hit);
 
   renderer.render(scene, camera);
-});
+}
+renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { startFight, player, world, ctx, net, game: () => game } });
+  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game } });
 }

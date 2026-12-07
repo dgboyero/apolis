@@ -30,6 +30,20 @@ export const ITEMS = [
   { id: 'map', name: 'Mapa del tesoro', emoji: '🗺️', description: 'Un mapa que indica dónde buscar el tesoro.' },
   { id: 'seeds', name: 'Semillas', emoji: '🌱', description: 'Puedes plantarlas en tierra arada.' },
   { id: 'crop', name: 'Cosecha', emoji: '🌾', description: 'Puedes venderla o usarla para hacer pan.' },
+  { id: 'seeds_carrot', name: 'Semillas de zanahoria', emoji: '🥕', description: 'Crecen en 2 días.' },
+  { id: 'seeds_tomato', name: 'Semillas de tomate', emoji: '🍅', description: 'Crecen en 3 días.' },
+  { id: 'seeds_corn', name: 'Semillas de maíz', emoji: '🌽', description: 'Crecen en 3 días.' },
+  { id: 'seeds_strawberry', name: 'Semillas de fresa', emoji: '🍓', description: 'Crecen en 4 días.' },
+  { id: 'seeds_pumpkin', name: 'Semillas de calabaza', emoji: '🎃', description: 'Crecen despacio pero valen mucho.' },
+  { id: 'carrot', name: 'Zanahoria', emoji: '🥕', description: 'Véndela en la caja de venta.' },
+  { id: 'tomato', name: 'Tomate', emoji: '🍅', description: 'Véndelo en la caja de venta.' },
+  { id: 'corn', name: 'Maíz', emoji: '🌽', description: 'Véndelo en la caja de venta.' },
+  { id: 'strawberry', name: 'Fresa', emoji: '🍓', description: 'Véndela en la caja de venta.' },
+  { id: 'pumpkin', name: 'Calabaza', emoji: '🎃', description: 'Véndela en la caja de venta.' },
+  { id: 'egg', name: 'Huevo', emoji: '🥚', description: 'Lo ponen las gallinas cada mañana.' },
+  { id: 'milk', name: 'Leche', emoji: '🥛', description: 'La dan las vacas cada mañana.' },
+  { id: 'chicken', name: 'Gallina', emoji: '🐔', description: 'Va directa a tu corral.' },
+  { id: 'cow', name: 'Vaca', emoji: '🐄', description: 'Va directa a tu corral.' },
 ] as const satisfies readonly ItemInfo[];
 
 export interface ItemStack {

@@ -37,6 +37,13 @@ const SHOPS: Record<ShopId, { title: string; products: readonly Product[] }> = {
     products: [
       { item: 'bread', price: 4 },
       { item: 'apple', price: 2 },
+      { item: 'seeds_carrot', amount: 3, price: 6 },
+      { item: 'seeds_tomato', amount: 3, price: 9 },
+      { item: 'seeds_corn', amount: 3, price: 9 },
+      { item: 'seeds_strawberry', amount: 3, price: 12 },
+      { item: 'seeds_pumpkin', amount: 3, price: 18 },
+      { item: 'chicken', price: 30 },
+      { item: 'cow', price: 80 },
     ],
   },
 };

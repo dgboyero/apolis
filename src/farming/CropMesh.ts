@@ -27,7 +27,9 @@ export class CropMesh {
   private readonly meshes = new Map<CropBlock, THREE.InstancedMesh>();
   private readonly matrix = new THREE.Matrix4();
 
-  constructor(world: World) {
+  // colorAt: color del cultivo maduro según su tipo (zanahoria, tomate...).
+  constructor(world: World, private readonly colorAt?: (x: number, y: number, z: number) => number) {
+    if (colorAt) this.materials[Block.CropRipe].color.set(0xffffff);
     const scan = () =>
       world.data.forEach((value, index) => {
         const block = value as Block;
@@ -91,6 +93,15 @@ export class CropMesh {
       }
     }
 
+    if (block === Block.CropRipe && this.colorAt) {
+      const color = new THREE.Color();
+      positions.forEach((index, i) => {
+        color.set(this.colorAt!(...voxelPosition(index)));
+        mesh.setColorAt(i * 2, color);
+        mesh.setColorAt(i * 2 + 1, color);
+      });
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
     this.meshes.set(block, mesh);
