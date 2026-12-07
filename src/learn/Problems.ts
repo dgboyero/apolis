@@ -103,6 +103,7 @@ function hasBorrow(a: number, b: number): boolean {
   return false;
 }
 
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const PLACES = ['unidades', 'decenas', 'centenas', 'unidades de millar', 'decenas de millar'];
 
 function explainAdd(a: number, b: number): string {
@@ -117,7 +118,7 @@ function explainAdd(a: number, b: number): string {
     y = Math.floor(y / 10);
     i++;
   }
-  return `Se suma por columnas empezando por la derecha. ${steps.join('. ')}${x > 0 || y > 0 ? '. Y así con las demás' : ''}. Total: ${fmt(a + b)}.`;
+  return `Se suma por columnas empezando por la derecha. ${steps.map(cap).join('. ')}${x > 0 || y > 0 ? '. Y así con las demás' : ''}. Total: ${fmt(a + b)}.`;
 }
 
 function explainSub(a: number, b: number): string {
@@ -137,7 +138,7 @@ function explainSub(a: number, b: number): string {
     y = Math.floor(y / 10);
     i++;
   }
-  return `Se resta por columnas desde la derecha. ${steps.join('. ')}. Resultado: ${fmt(a - b)}. Compruébalo: ${fmt(a - b)} + ${fmt(b)} = ${fmt(a)}.`;
+  return `Se resta por columnas desde la derecha. ${steps.map(cap).join('. ')}. Resultado: ${fmt(a - b)}. Compruébalo: ${fmt(a - b)} + ${fmt(b)} = ${fmt(a)}.`;
 }
 
 function addition(level: number): Problem {

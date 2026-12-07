@@ -324,9 +324,10 @@ function injectStyles(): void {
   }
   @media (max-height:399px){
     #help{display:none}
-    #context-actions{gap:4px!important}
-    /* Si hay una acción del juego (comprar, sígueme...), el reto de mates espera */
-    #context-actions:has(> button:not(.learn-ctx):not([hidden])) > .learn-ctx{display:none!important}
+    /* Acciones del centro en filas (no en una torre que llega al reloj) */
+    #context-actions{gap:4px!important;flex-direction:row!important;flex-wrap:wrap-reverse!important;justify-content:center!important;
+      align-items:flex-end!important;width:min(64vw,560px)}
+    #context-actions > button{min-width:0!important;padding-left:14px!important;padding-right:14px!important}
     #context-actions > button{min-height:48px!important;padding-top:0!important;padding-bottom:0!important;font-size:17px!important}
   }
   .kid-dialog{box-sizing:border-box;width:min(94vw,640px);max-height:94vh;overflow:auto;padding:14px 16px;border:0;border-radius:20px;

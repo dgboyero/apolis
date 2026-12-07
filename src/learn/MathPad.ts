@@ -33,6 +33,7 @@ export class MathPad {
   private paused = false;
   private waiting = false;
   private lockedElement: Element | null = null;
+  private openedAt = 0;
 
   constructor(private readonly sound: Sound) {
     this.dialog.className = 'learn-pad';
@@ -46,6 +47,10 @@ export class MathPad {
       else if (e.key === 'Enter') { e.preventDefault(); this.press('✔'); }
     });
     this.dialog.addEventListener('cancel', (e) => { e.preventDefault(); this.close(); });
+    // Un toque que abre la ventana no debe pulsar también lo que aparece debajo del dedo.
+    this.dialog.addEventListener('click', (e) => {
+      if (performance.now() - this.openedAt < 400) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
     document.body.appendChild(this.dialog);
     injectStyles();
   }
@@ -94,6 +99,7 @@ export class MathPad {
     this.lockedElement = document.pointerLockElement;
     if (this.lockedElement) document.exitPointerLock();
     this.dialog.showModal();
+    this.openedAt = performance.now();
   }
 
   close(): void {
@@ -260,6 +266,9 @@ export class MathPad {
     this.medals.push(...eff.medals);
     this.waiting = true;
     this.paused = true;
+    const shown = this.dialog.querySelector('.learn-typed');
+    if (shown) shown.textContent = String(p.answer);
+    this.dialog.querySelector('.learn-answer')?.classList.add('reveal');
     this.feedback(`Mira cómo se hace: ${p.explain} La respuesta es ${p.answer}.${eff.levelDown ? ' Vamos con unos más fáciles.' : ''}`, 'explain');
     const keys = this.dialog.querySelector('.learn-keys');
     if (keys) {
@@ -323,6 +332,7 @@ function injectStyles(): void {
   .learn-q{margin:0 0 8px;font-size:24px;font-weight:700;line-height:1.3}
   .learn-answer{display:inline-flex;align-items:baseline;gap:8px;min-width:150px;padding:4px 16px;border:3px solid #3d5afe;border-radius:14px;background:#fff;font-size:40px;font-weight:800}
   .learn-answer.right{border-color:#2e9d57;background:#e3f8e9}
+  .learn-answer.reveal{border-color:#8b95a5;background:#eef1f6;color:#3d4a5c}
   .learn-answer.shake{animation:learn-shake .35s}
   @keyframes learn-shake{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
   .learn-unit{font-size:18px;font-weight:600;color:#5a6577}

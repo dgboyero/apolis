@@ -218,7 +218,9 @@ export class Learning {
     b.textContent = `🎓 Academia de mates${dailyDone(p) ? '' : ' 📅'}`;
     b.style.background = '#f0a500';
     b.style.color = '#172234';
-    b.addEventListener('pointerdown', (e) => {
+    // click y no pointerdown: así el mismo toque no pulsa también el botón que aparece debajo.
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       menu.hidden = true;
