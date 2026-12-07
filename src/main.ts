@@ -432,9 +432,18 @@ async function startTreasureHunt(resume: boolean): Promise<void> {
   if (resume) treasureHunt.resume();
   else treasureHunt.start();
 }
+// Retos de construcción (v0.7): se juegan en el mundo y miran los bloques que pone este jugador.
+const placeHooks = new Set<(x: number, y: number, z: number, b: Block) => void>();
+let buildChallenges: import('./modes/BuildChallenges').BuildChallenges | null = null;
+async function startBuildChallenges(openMenu: boolean): Promise<void> {
+  const { BuildChallenges } = await import('./modes/BuildChallenges');
+  buildChallenges ??= new BuildChallenges(ctx, modeTickers, placeHooks, (s) => audio.play(s));
+  if (openMenu) buildChallenges.openMenu();
+}
 async function playChapter(choice: ChapterChoice): Promise<void> {
   if (inChapter || fighting || !game) return;
   if (choice.kind === 'treasure') return startTreasureHunt(false);
+  if (choice.kind === 'build') return startBuildChallenges(true);
   inChapter = true;
   audio.setWalking(0, true, 'grass');
   fightBtn.hidden = true;
@@ -556,6 +565,7 @@ input.onPlace = () => {
   if (player.overlapsBlock(x, y, z)) return;
   if (!inventory.remove(hotbar.block, 1)) return;
   world.set(x, y, z, hotbar.block);
+  placeHooks.forEach((hook) => hook(x, y, z, hotbar.block));
   audio.play('place');
   tutorial?.notify('place');
 };
@@ -657,6 +667,7 @@ new Lobby(startEl, net, async () => {
   if (new URLSearchParams(location.search).has('tutorial')) localStorage.removeItem('apolis.tutorial');
   if (!tutorialDone()) tutorial = new Tutorial(ctx, input.isTouch);
   if (!isGuest) void startTreasureHunt(true).catch(() => {});
+  if (localStorage.getItem('apolis.buildChallenge')) void startBuildChallenges(false).catch(() => {});
 });
 // Selector de modo y dificultad dentro de la pantalla de inicio, debajo del nombre.
 mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
@@ -750,7 +761,7 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer } });
+  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges } });
 }
 if (new URLSearchParams(location.search).has('prueba')) {
   Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, entitySync, ctx, game: () => game } });
