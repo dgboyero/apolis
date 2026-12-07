@@ -10,6 +10,8 @@ export class Health {
   private msg = document.getElementById('message')!;
   private msgTimer = 0;
   onDeath: () => void = () => {};
+  // Protección de la armadura, de 0 (nada) a 0.8 (casi todo). La fija el módulo de tienda.
+  armor = 0;
 
   constructor(private settings: Settings) {
     this.render();
@@ -21,7 +23,7 @@ export class Health {
 
   damage(amount: number): void {
     if (!this.active) return;
-    const real = Math.round(amount * DIFFICULTY_RULES[this.settings.difficulty].damage);
+    const real = Math.round(amount * DIFFICULTY_RULES[this.settings.difficulty].damage * (1 - this.armor));
     if (real <= 0) return;
     this.hp = Math.max(0, this.hp - real);
     this.render();
@@ -31,6 +33,11 @@ export class Health {
       this.render();
       this.onDeath();
     }
+  }
+
+  heal(n: number): void {
+    this.hp = Math.min(MAX, this.hp + n);
+    this.render();
   }
 
   say(text: string): void {
