@@ -27,6 +27,9 @@ import { ZombieDragon } from './mobs/ZombieDragon';
 import { isCapturing } from './mobs/MobSupport';
 import { SeasonEvents } from './events/SeasonEvents';
 import { FightMode } from './fight/FightMode';
+import { EnergyFight } from './fight/EnergyFight';
+import { buildSeasonal, SeasonalCharacters } from './seasonal/Seasonal';
+import { Bestiary } from './mobs/Bestiary';
 import {
   buildStructures, restoreStructures, serializeStructures, spawnPoints, treasures as treasureList,
   type StructuresSave,
@@ -85,7 +88,10 @@ const inventory = new Inventory();
 const hotbar = new InventoryBar(inventory);
 const dayNight = new DayNight(scene, sun, hemi, fog);
 const clockUi = new Clock(dayNight);
-dayNight.onNewDay(() => farming.onNewDay());
+dayNight.onNewDay(() => {
+  farming.onNewDay();
+  game?.seasonal?.onNewDay();
+});
 const REACH = 6;
 
 // Contexto común para aldea, familia, tiendas, monstruos y estructuras.
@@ -107,6 +113,8 @@ interface Game {
   monsters: Monsters;
   dragon: ZombieDragon;
   season: SeasonEvents;
+  seasonal: SeasonalCharacters | null;
+  bestiary: Bestiary;
   treasures: Treasures | null;
   helpers: Helpers | null;
   bosses: Bosses | null;
@@ -124,6 +132,8 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
   let structures: StructuresSave | null = null;
   if (!guest) {
     if (!restoreStructures(ctx, extras.structures)) buildStructures(ctx, gameSeed);
+    // Zonas de Navidad, Halloween y Reyes: una vez por mundo (también en partidas de v0.4).
+    if (!extras.seasonal) buildSeasonal(ctx, gameSeed);
     structures = serializeStructures(ctx);
   }
   const g: Game = {
@@ -138,6 +148,8 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     monsters: new Monsters(ctx),
     dragon: new ZombieDragon(ctx),
     season: new SeasonEvents(ctx),
+    seasonal: guest ? null : new SeasonalCharacters(ctx),
+    bestiary: new Bestiary(ctx),
   };
   if (save && !guest) {
     village.deserialize(extras.village);
@@ -146,6 +158,7 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     g.treasures?.deserialize(extras.treasures);
     g.helpers?.deserialize(extras.helpers);
     g.bosses?.deserialize(extras.bosses);
+    if (extras.seasonal) g.seasonal?.deserialize(extras.seasonal);
   }
   applyArmor(ctx);
   inventory.onChange(() => applyArmor(ctx));
@@ -190,10 +203,11 @@ const net = new Net(
 interface FightOpts {
   enemyName: string;
   enemyColor: string;
-  enemyLevel: 1 | 2 | 3;
+  enemyLevel: 1 | 2 | 3 | 4;
   onWin: () => void;
 }
 const fightMode = new FightMode();
+const energyFight = new EnergyFight();
 let fighting = false;
 
 const fightBtn = document.createElement('button');
@@ -223,10 +237,12 @@ async function startFight(opts: FightOpts): Promise<void> {
   fighting = true;
   fightBtn.hidden = true;
   try {
-    const result = await fightMode.start({
-      enemyName: opts.enemyName, enemyColor: opts.enemyColor, enemyLevel: opts.enemyLevel,
-      playerName: myName(), playerColor: '#4d947c',
-    });
+    const base = { enemyName: opts.enemyName, enemyColor: opts.enemyColor, playerName: myName(), playerColor: '#4d947c' };
+    // Al azar entre lucha clásica y lucha de energía. El nivel 4 (Baltasar) siempre es de energía.
+    const level = opts.enemyLevel;
+    const result = level === 4 || Math.random() < 0.5
+      ? await energyFight.start({ ...base, enemyLevel: level })
+      : await fightMode.start({ ...base, enemyLevel: level });
     if (result === 'win') opts.onWin();
     if (result === 'lose') {
       // Perder casi no cuesta nada: una moneda como mucho.
@@ -265,6 +281,16 @@ function checkFightTarget(dt: number): void {
           bossPrize(boss.level);
         },
       };
+    } else if (g.seasonal?.nearest(player.pos, 3)) {
+      const f = g.seasonal.nearest(player.pos, 3)!;
+      fightTarget = {
+        enemyName: f.name, enemyColor: f.color, enemyLevel: f.level,
+        onWin: () => {
+          g.seasonal?.markDefeated(f.id);
+          f.reward.forEach((r) => inventory.add(r.item as never, r.count));
+          health.say(`¡Has ganado a ${f.name}!`);
+        },
+      };
     } else if (g.dragon.bossNear(10)) {
       fightTarget = {
         enemyName: 'el Dragón zombi', enemyColor: '#677e68', enemyLevel: 3,
@@ -290,7 +316,8 @@ input.onBreak = () => {
   const g = game!;
   const origin = player.eye();
   const dir = player.lookDir();
-  if (g.monsters.hitAt(origin, dir) || g.dragon.hitAt(origin, dir)) return;
+  const power = inventory.count('sword') > 0 ? 2 : 1;
+  if (g.monsters.hitAt(origin, dir) || g.dragon.hitAt(origin, dir) || g.bestiary.hitAt(origin, dir, power)) return;
   const hit = world.raycast(origin, dir, REACH);
   if (!hit) return;
   const b = world.get(...hit.hit);
@@ -357,6 +384,7 @@ const collect = (): SaveData => {
     extras.treasures = g.treasures?.serialize();
     extras.helpers = g.helpers?.serialize();
     extras.bosses = g.bosses?.serialize();
+    if (g.seasonal) extras.seasonal = g.seasonal.serialize();
   }
   return {
     version: 1,
@@ -454,6 +482,8 @@ renderer.setAnimationLoop(() => {
     g.helpers?.update(dt);
     g.bosses?.update(dt);
     g.season.update(dt);
+    g.seasonal?.update(dt);
+    g.bestiary.update(dt);
     checkFightTarget(dt);
   }
   worldMesh.update(player.pos);
@@ -473,3 +503,8 @@ renderer.setAnimationLoop(() => {
 
   renderer.render(scene, camera);
 });
+
+// Solo para pruebas automáticas: ?debug expone algunas piezas en window.
+if (new URLSearchParams(location.search).has('debug')) {
+  Object.assign(window, { __apolis: { startFight, player, world, ctx, net, game: () => game } });
+}

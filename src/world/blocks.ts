@@ -28,6 +28,15 @@ export enum Block {
   Gold,
   Glass,
   Torch,
+  // Bloques de temporada (Navidad, Halloween, Reyes).
+  Snow,
+  Ice,
+  Pumpkin,
+  RedGift,
+  GreenGift,
+  Candy,
+  DarkWood,
+  RoyalBlue,
 }
 
 export interface BlockInfo {
@@ -66,6 +75,14 @@ export const BLOCKS: Record<Block, BlockInfo> = {
   [Block.Gold]: { name: 'Bloque de oro', color: 0xf2c94c, solid: true, placeable: true },
   [Block.Glass]: { name: 'Cristal', color: 0x9be7ff, solid: true, transparent: true, placeable: true },
   [Block.Torch]: { name: 'Antorcha', color: 0xffb300, solid: false, transparent: true, placeable: true },
+  [Block.Snow]: { name: 'Nieve', color: 0xf4f8fb, solid: true, placeable: true },
+  [Block.Ice]: { name: 'Hielo', color: 0x9bd7f5, solid: true, placeable: true },
+  [Block.Pumpkin]: { name: 'Calabaza', color: 0xf77f00, solid: true, placeable: true },
+  [Block.RedGift]: { name: 'Regalo rojo', color: 0xd62828, solid: true, placeable: true },
+  [Block.GreenGift]: { name: 'Regalo verde', color: 0x2a9d5c, solid: true, placeable: true },
+  [Block.Candy]: { name: 'Caramelo', color: 0xf472b6, solid: true, placeable: true },
+  [Block.DarkWood]: { name: 'Madera oscura', color: 0x3b2314, solid: true, placeable: true },
+  [Block.RoyalBlue]: { name: 'Tela azul', color: 0x1d3557, solid: true, placeable: true },
 };
 
 export const PLACEABLE: Block[] = (Object.keys(BLOCKS) as unknown as Block[])
