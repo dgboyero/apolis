@@ -104,8 +104,10 @@ export class Crafting {
 
     const actions = document.createElement('div');
     actions.className = 'apolis-economy-actions';
+    actions.id = 'economy-actions';
     const backpack = economyButton('🎒', () => this.showBackpack());
     backpack.setAttribute('aria-label', 'Abrir mochila');
+    backpack.id = 'btn-backpack';
     this.chestButton = economyButton('📦 Abrir cofre', () => this.showChest());
     this.chestButton.hidden = true;
     actions.append(backpack, this.chestButton);
@@ -115,6 +117,12 @@ export class Crafting {
 
   get isOpen(): boolean {
     return this.panel.isOpen;
+  }
+
+  // Tecla E en PC.
+  toggleBackpack(): void {
+    if (this.isOpen) this.panel.close();
+    else this.showBackpack();
   }
 
   update(dt: number, hit: RayHit | null): void {

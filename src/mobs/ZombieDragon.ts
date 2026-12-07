@@ -105,6 +105,22 @@ export class ZombieDragon {
     return true;
   }
 
+  // Para el botón de lucha: el dragón jefe está cerca del jugador.
+  bossNear(radius: number): boolean {
+    return this.state === 'boss' && this.model.visible &&
+      this.model.position.distanceToSquared(this.ctx.player.pos) < radius * radius;
+  }
+
+  // Ganar la lucha cuenta como derrotarlo a golpes.
+  defeatBoss(): void {
+    if (this.state !== 'boss') return;
+    this.state = 'hidden';
+    this.model.visible = false;
+    this.ctx.inventory.add('coins', 20);
+    this.ctx.inventory.add('dragon_egg');
+    this.ctx.say('¡Has encontrado un huevo de dragón!');
+  }
+
   getSavePosition(): { x: number; y: number; z: number } {
     const { x, y, z } = this.mounted ? this.dismountPosition() : this.ctx.player.pos;
     return { x, y, z };
@@ -165,8 +181,8 @@ export class ZombieDragon {
     this.button.append(icon, this.buttonLabel);
     Object.assign(this.button.style, {
       position: 'absolute',
-      top: 'max(env(safe-area-inset-top), clamp(10px, calc(510px - 100vw), 76px))',
-      right: 'max(12px, env(safe-area-inset-right))',
+      bottom: '232px',
+      left: 'max(30px, calc(env(safe-area-inset-left) + 30px))',
       width: '70px',
       height: '70px',
       boxSizing: 'border-box',

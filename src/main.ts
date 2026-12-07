@@ -1,22 +1,39 @@
 import * as THREE from 'three';
 import { World, SIZE_X, SIZE_Z } from './world/World';
 import { WorldMesh } from './world/WorldMesh';
-import { Block } from './world/blocks';
+import { Block, PLACEABLE } from './world/blocks';
 import { Player } from './player/Player';
 import { Input } from './player/Input';
 import { Health } from './player/Health';
 import { Inventory } from './ui/Inventory';
 import { InventoryBar } from './ui/InventoryBar';
-import { Backpack } from './ui/Backpack';
 import { Farming, isCrop } from './farming/Farming';
 import { CropMesh } from './farming/CropMesh';
 import { DayNight } from './time/DayNight';
 import { Clock } from './time/Clock';
 import { SaveGame, SaveData } from './save/SaveGame';
 import { Lobby } from './net/Lobby';
-import { Net } from './net/Net';
+import { Net, playerName } from './net/Net';
 import { RemotePlayers } from './net/RemotePlayers';
 import { loadSettings, mountSettings } from './game/Settings';
+import type { GameContext } from './game/GameContext';
+import { Village } from './village/Village';
+import { Family } from './village/Family';
+import { Crafting } from './economy/Crafting';
+import { Shop } from './economy/Shop';
+import { applyArmor, takeFromInventory } from './economy/Items';
+import { Monsters } from './mobs/Monsters';
+import { ZombieDragon } from './mobs/ZombieDragon';
+import { isCapturing } from './mobs/MobSupport';
+import { SeasonEvents } from './events/SeasonEvents';
+import { FightMode } from './fight/FightMode';
+import {
+  buildStructures, restoreStructures, serializeStructures, spawnPoints, treasures as treasureList,
+  type StructuresSave,
+} from './structures/Structures';
+import { Treasures } from './structures/Treasures';
+import { Helpers } from './structures/Helpers';
+import { Bosses } from './structures/Bosses';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
@@ -66,11 +83,74 @@ health.onDeath = spawn;
 const input = new Input(renderer.domElement);
 const inventory = new Inventory();
 const hotbar = new InventoryBar(inventory);
-new Backpack(inventory);
 const dayNight = new DayNight(scene, sun, hemi, fog);
 const clockUi = new Clock(dayNight);
 dayNight.onNewDay(() => farming.onNewDay());
 const REACH = 6;
+
+// Contexto común para aldea, familia, tiendas, monstruos y estructuras.
+const ctx: GameContext = {
+  scene, camera, world, player, health, inventory, dayNight, settings,
+  hud: document.getElementById('hud')!,
+  say: (text) => health.say(text),
+  places: new Map(),
+  mount: null,
+};
+
+// Módulos de juego: se crean al pulsar Jugar, cuando el mundo ya es el definitivo
+// (partida guardada, mundo nuevo o el del amigo).
+interface Game {
+  village: Village;
+  family: Family;
+  crafting: Crafting;
+  shop: Shop;
+  monsters: Monsters;
+  dragon: ZombieDragon;
+  season: SeasonEvents;
+  treasures: Treasures | null;
+  helpers: Helpers | null;
+  bosses: Bosses | null;
+  structures: StructuresSave | null;
+}
+let game: Game | null = null;
+let gameSeed = world.seed;
+
+function buildGame(save: SaveData | null, guest: boolean): Game {
+  const extras = save?.extras ?? {};
+  const shop = new Shop(ctx);
+  const village = new Village(ctx, (id) => shop.open(id), extras.village);
+  // Estructuras: se construyen una sola vez por mundo. Al cargar se recuperan sus posiciones.
+  // En partida de un amigo no se construye nada (el mundo es suyo).
+  let structures: StructuresSave | null = null;
+  if (!guest) {
+    if (!restoreStructures(ctx, extras.structures)) buildStructures(ctx, gameSeed);
+    structures = serializeStructures(ctx);
+  }
+  const g: Game = {
+    village,
+    shop,
+    structures,
+    treasures: guest ? null : new Treasures(ctx, treasureList),
+    helpers: guest ? null : new Helpers(ctx, spawnPoints),
+    bosses: guest ? null : new Bosses(ctx, spawnPoints),
+    family: new Family(ctx),
+    crafting: new Crafting(ctx, (block) => hotbar.select(PLACEABLE.indexOf(block))),
+    monsters: new Monsters(ctx),
+    dragon: new ZombieDragon(ctx),
+    season: new SeasonEvents(ctx),
+  };
+  if (save && !guest) {
+    village.deserialize(extras.village);
+    g.family.deserialize(extras.family);
+    g.crafting.chests.deserialize(extras.chests);
+    g.treasures?.deserialize(extras.treasures);
+    g.helpers?.deserialize(extras.helpers);
+    g.bosses?.deserialize(extras.bosses);
+  }
+  applyArmor(ctx);
+  inventory.onChange(() => applyArmor(ctx));
+  return g;
+}
 
 // Herramientas: mano (poner bloques), azada, semillas y regadera.
 type Tool = 'hand' | 'hoe' | 'seeds' | 'can';
@@ -106,10 +186,112 @@ const net = new Net(
   (message) => (netStatus.textContent = message),
 );
 
-input.onSelect = (i) => hotbar.select(i);
+// Lucha: punto único. Más adelante elegirá al azar entre FightMode y otro estilo (EnergyFight).
+interface FightOpts {
+  enemyName: string;
+  enemyColor: string;
+  enemyLevel: 1 | 2 | 3;
+  onWin: () => void;
+}
+const fightMode = new FightMode();
+let fighting = false;
+
+const fightBtn = document.createElement('button');
+fightBtn.id = 'btn-fight';
+fightBtn.type = 'button';
+fightBtn.textContent = '⚔️ ¡Luchar!';
+fightBtn.hidden = true;
+ctx.hud.appendChild(fightBtn);
+let fightTarget: FightOpts | null = null;
+let fightCheckTimer = 0;
+fightBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (fightTarget) void startFight(fightTarget);
+});
+
+function myName(): string {
+  try {
+    return playerName(localStorage.getItem('apolis.playerName') ?? '');
+  } catch {
+    return 'Explorador';
+  }
+}
+
+async function startFight(opts: FightOpts): Promise<void> {
+  if (fighting) return;
+  fighting = true;
+  fightBtn.hidden = true;
+  try {
+    const result = await fightMode.start({
+      enemyName: opts.enemyName, enemyColor: opts.enemyColor, enemyLevel: opts.enemyLevel,
+      playerName: myName(), playerColor: '#4d947c',
+    });
+    if (result === 'win') opts.onWin();
+    if (result === 'lose') {
+      // Perder casi no cuesta nada: una moneda como mucho.
+      if (inventory.count('coins') > 0) takeFromInventory(inventory, 'coins', 1);
+      health.say('¡Casi! Vuelve cuando quieras');
+    }
+  } finally {
+    fighting = false;
+  }
+}
+
+// Gran premio por ganar a un jefe.
+function bossPrize(level: number): void {
+  const extras = ['sword', 'armor_helmet', 'armor_chest', 'armor_legs', 'armor_boots'];
+  const piece = extras[Math.floor(Math.random() * extras.length)];
+  const coins = 30 + level * 10;
+  inventory.add('coins', coins);
+  inventory.add(Block.Gold, 2 + level);
+  inventory.add(piece, 1);
+  health.say(`¡Has ganado! ${coins} monedas, oro y un regalo`);
+}
+
+// Busca un jefe cerca cuatro veces por segundo (no cada frame).
+function checkFightTarget(dt: number): void {
+  if ((fightCheckTimer -= dt) > 0 || !game) return;
+  fightCheckTimer = 0.25;
+  const g = game;
+  fightTarget = null;
+  if (!ctx.mount?.active && !isCapturing(ctx)) {
+    const boss = g.bosses?.nearby();
+    if (boss) {
+      fightTarget = {
+        enemyName: boss.name, enemyColor: boss.color, enemyLevel: boss.level,
+        onWin: () => {
+          g.bosses?.defeat(boss.index);
+          bossPrize(boss.level);
+        },
+      };
+    } else if (g.dragon.bossNear(10)) {
+      fightTarget = {
+        enemyName: 'el Dragón zombi', enemyColor: '#677e68', enemyLevel: 3,
+        onWin: () => {
+          g.dragon.defeatBoss();
+          bossPrize(3);
+        },
+      };
+    }
+  }
+  fightBtn.hidden = !fightTarget;
+}
+
+// Con una tienda o la mochila abiertas el jugador no se mueve ni rompe bloques.
+const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen);
+const blocked = () => !playing || !game || fighting || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
+
+input.onSelect = (i) => {
+  if (!panelOpen()) hotbar.select(i);
+};
 input.onBreak = () => {
-  if (!playing) return;
-  const hit = world.raycast(player.eye(), player.lookDir(), REACH);
+  if (blocked()) return;
+  const g = game!;
+  const origin = player.eye();
+  const dir = player.lookDir();
+  if (g.monsters.hitAt(origin, dir) || g.dragon.hitAt(origin, dir)) return;
+  const hit = world.raycast(origin, dir, REACH);
   if (!hit) return;
   const b = world.get(...hit.hit);
   if (isCrop(b)) {
@@ -117,19 +299,24 @@ input.onBreak = () => {
     if (harvest) {
       inventory.add('crop', harvest.count);
       inventory.add('seeds', 1);
+      g.family.onHarvest();
     }
     return;
   }
   world.set(...hit.hit, Block.Air);
   inventory.collectBlock(b);
+  g.family.onBlockBroken();
 };
 input.onPlace = () => {
-  if (!playing) return;
+  if (blocked()) return;
   const hit = world.raycast(player.eye(), player.lookDir(), REACH);
   if (!hit) return;
   const [hx, hy, hz] = hit.hit;
   if (tool === 'hoe') return farming.till(hx, hy, hz);
-  if (tool === 'can') return farming.water(hx, isCrop(world.get(hx, hy, hz)) ? hy - 1 : hy, hz);
+  if (tool === 'can') {
+    game!.family.onWater();
+    return farming.water(hx, isCrop(world.get(hx, hy, hz)) ? hy - 1 : hy, hz);
+  }
   if (tool === 'seeds') {
     if (!inventory.creative && inventory.count('seeds') <= 0) return;
     farming.plant(hx, hy, hz);
@@ -141,21 +328,47 @@ input.onPlace = () => {
   if (!inventory.remove(hotbar.block, 1)) return;
   world.set(x, y, z, hotbar.block);
 };
+// Tecla E: mochila en PC.
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyE' && !e.repeat && playing && game && !fighting && !game.shop.isOpen) game.crafting.toggleBackpack();
+});
+// Al dormir, la familia se entera de la hora a la que te acuestas.
+const sleepNow = dayNight.sleep.bind(dayNight);
+dayNight.sleep = () => {
+  game?.family.onSleep(dayNight.hour);
+  sleepNow();
+};
 
 // Guardado en el dispositivo (solo partida propia, no la de un amigo).
 // Cada formato de mundo usa su propia ranura: las partidas antiguas no se borran nunca.
 const SAVE_SLOT = 'mundo256';
 const saveGame = new SaveGame();
-const collect = (): SaveData => ({
-  version: 1,
-  seed: world.seed,
-  world: world.data,
-  player: { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, pitch: player.pitch },
-  extras: { time: dayNight.serialize(), farming: farming.serialize(), inventory: inventory.serialize() },
-});
+const collect = (): SaveData => {
+  const g = game;
+  const pos = g ? g.dragon.getSavePosition() : player.pos;
+  const extras: Record<string, unknown> = {
+    time: dayNight.serialize(), farming: farming.serialize(), inventory: inventory.serialize(),
+  };
+  if (g) {
+    extras.village = g.village.serialize();
+    extras.family = g.family.serialize();
+    extras.chests = g.crafting.chests.serialize();
+    extras.structures = g.structures;
+    extras.treasures = g.treasures?.serialize();
+    extras.helpers = g.helpers?.serialize();
+    extras.bosses = g.bosses?.serialize();
+  }
+  return {
+    version: 1,
+    seed: gameSeed,
+    world: world.data,
+    player: { x: pos.x, y: pos.y, z: pos.z, yaw: player.yaw, pitch: player.pitch },
+    extras,
+  };
+};
 let stopAuto: () => void = () => {};
-const savedGame = saveGame.load(SAVE_SLOT).then((s) => {
-  if (!s) return false;
+const savedGame: Promise<SaveData | null> = saveGame.load(SAVE_SLOT).then((s) => {
+  if (!s) return null;
   world.loadData(s.world);
   farming.deserialize(s.extras.farming);
   inventory.deserialize(s.extras.inventory);
@@ -163,8 +376,9 @@ const savedGame = saveGame.load(SAVE_SLOT).then((s) => {
   player.pos.set(s.player.x, s.player.y, s.player.z);
   player.yaw = s.player.yaw;
   player.pitch = s.player.pitch;
-  return true;
-});
+  gameSeed = s.seed;
+  return s;
+}).catch(() => null);
 saveGame.mountNewWorldButton(async () => {
   stopAuto();
   await saveGame.remove(SAVE_SLOT);
@@ -173,14 +387,7 @@ saveGame.mountNewWorldButton(async () => {
 
 const startEl = document.getElementById('start')!;
 new Lobby(startEl, net, async () => {
-  isGuest = net.seed !== world.seed;
-  const hadSave = await savedGame;
-  if (isGuest || !hadSave) spawn();
-  if (!isGuest) stopAuto = saveGame.startAutoSave(SAVE_SLOT, collect);
-  inventory.creative = settings.mode === 'creative';
-  refreshCounts();
-  startEl.hidden = true;
-  playing = true;
+  // Pantalla completa primero: el navegador solo lo permite justo después de pulsar.
   if (input.isTouch) {
     try {
       await document.documentElement.requestFullscreen();
@@ -191,6 +398,16 @@ new Lobby(startEl, net, async () => {
   } else {
     renderer.domElement.requestPointerLock();
   }
+  isGuest = net.seed !== world.seed;
+  const save = await savedGame;
+  if (isGuest) gameSeed = net.seed;
+  game ??= buildGame(isGuest ? null : save, isGuest);
+  if (isGuest || !save) spawn();
+  if (!isGuest) stopAuto = saveGame.startAutoSave(SAVE_SLOT, collect);
+  inventory.creative = settings.mode === 'creative';
+  refreshCounts();
+  startEl.hidden = true;
+  playing = true;
 });
 // Selector de modo y dificultad dentro de la pantalla de inicio, debajo del nombre.
 mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
@@ -204,21 +421,40 @@ addEventListener('resize', () => {
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (playing) {
+  const g = game;
+  // En lucha el mundo se congela. Con un panel abierto solo se para el jugador.
+  const active = playing && !!g && !fighting;
+  if (active) {
     input.poll();
     const look = input.consumeLook();
-    player.yaw -= look.dx * 0.0025;
-    player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - look.dy * 0.0025));
-    player.update(dt, input.moveX, input.moveZ, input.jump);
-    // Daño por caída: más de 3 bloques de altura, salvo si cae al agua.
-    if (player.landingSpeed > 0) {
-      const fall = (player.landingSpeed * player.landingSpeed) / 50;
-      const feet = world.get(Math.floor(player.pos.x), Math.floor(player.pos.y), Math.floor(player.pos.z));
-      if (fall > 3.5 && feet !== Block.Water) health.damage(Math.floor(fall - 3));
-      player.landingSpeed = 0;
+    const still = panelOpen() || isCapturing(ctx);
+    if (!still) {
+      player.yaw -= look.dx * 0.0025;
+      player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - look.dy * 0.0025));
+    }
+    if (!ctx.mount?.active) {
+      player.update(dt, still ? 0 : input.moveX, still ? 0 : input.moveZ, !still && input.jump);
+      // Daño por caída: más de 3 bloques de altura, salvo si cae al agua.
+      if (player.landingSpeed > 0) {
+        const fall = (player.landingSpeed * player.landingSpeed) / 50;
+        const feet = world.get(Math.floor(player.pos.x), Math.floor(player.pos.y), Math.floor(player.pos.z));
+        if (fall > 3.5 && feet !== Block.Water) health.damage(Math.floor(fall - 3));
+        player.landingSpeed = 0;
+      }
     }
     health.update(dt);
     dayNight.update(dt);
+    // Dragón después del día y la noche: cambia el cielo cuando vuela muy alto.
+    g.dragon.setControls(input.moveX, still ? 0 : input.moveZ, input.jump);
+    g.dragon.update(dt);
+    if (ctx.mount?.active) player.pos.copy(ctx.mount.position);
+    g.monsters.update(dt);
+    g.village.update(dt);
+    g.treasures?.update(dt);
+    g.helpers?.update(dt);
+    g.bosses?.update(dt);
+    g.season.update(dt);
+    checkFightTarget(dt);
   }
   worldMesh.update(player.pos);
   clockUi.update();
@@ -227,10 +463,13 @@ renderer.setAnimationLoop(() => {
 
   camera.position.copy(player.eye());
   camera.lookAt(camera.position.clone().add(player.lookDir()));
+  // La familia va después de la cámara: mueve los bocadillos y la sacude cuando Juncal se enfada.
+  if (active) g.family.update(dt);
 
-  const hit = playing ? world.raycast(player.eye(), player.lookDir(), REACH) : null;
+  const hit = active && !panelOpen() ? world.raycast(player.eye(), player.lookDir(), REACH) : null;
   highlight.visible = !!hit;
   if (hit) highlight.position.set(hit.hit[0] + 0.5, hit.hit[1] + 0.5, hit.hit[2] + 0.5);
+  g?.crafting.update(dt, hit);
 
   renderer.render(scene, camera);
 });

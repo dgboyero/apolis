@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
 import { Block } from '../world/blocks';
-import { HEIGHT, WATER_LEVEL } from '../world/World';
+import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL, type World } from '../world/World';
 import { NpcModel } from './NpcModel';
 
 export type ShopId = 'armor' | 'tools' | 'food';
@@ -9,6 +9,7 @@ export type ShopId = 'armor' | 'tools' | 'food';
 export interface VillageState {
   secretFound: boolean;
   lastSecretRewardDay: number;
+  placement: VillagePlacement;
 }
 
 interface Shopkeeper {
@@ -18,17 +19,131 @@ interface Shopkeeper {
   pos: THREE.Vector3;
 }
 
-export const VILLAGE_ORIGIN_X = 4;
-export const VILLAGE_ORIGIN_Z = 4;
+// Posición de la aldea: se decide una vez por mundo con placeVillage (centro del mapa, donde aparece el jugador).
+export let VILLAGE_ORIGIN_X = Math.floor(SIZE_X / 2) - 8;
+export let VILLAGE_ORIGIN_Z = Math.floor(SIZE_Z / 2) - 8;
 export const VILLAGE_SIZE = 18;
-export const VILLAGE_Y = Math.max(WATER_LEVEL + 3, 11);
+export let VILLAGE_Y = WATER_LEVEL + 3;
 
-const MARKER_X = VILLAGE_ORIGIN_X + 1;
-const MARKER_Z = VILLAGE_ORIGIN_Z + 1;
+let MARKER_X = VILLAGE_ORIGIN_X + 1;
+let MARKER_Z = VILLAGE_ORIGIN_Z + 1;
 
-const SECRET_X = 56;
-const SECRET_Z = 55;
-const SECRET_Y = WATER_LEVEL + 1;
+// Sitio secreto a unos 40 bloques de la aldea.
+let SECRET_X = VILLAGE_ORIGIN_X + 52;
+let SECRET_Z = VILLAGE_ORIGIN_Z + 51;
+let SECRET_Y = WATER_LEVEL + 1;
+
+export interface VillagePlacement {
+  x: number;
+  z: number;
+  y: number;
+  secretY: number;
+}
+
+// Marca de la aldea: esquina de casa con 4 tablones y un tronco encima.
+function villageYAt(world: World, ox: number, oz: number): number | null {
+  const mx = ox + 1;
+  const mz = oz + 1;
+  for (let y = HEIGHT - 1; y >= 4; y--) {
+    if (world.get(mx, y, mz) !== Block.Wood) continue;
+    let ok = true;
+    for (let k = 1; k <= 4; k++) if (world.get(mx, y - k, mz) !== Block.Planks) ok = false;
+    // Segunda casa a 10 bloques: evita confundirla con una construcción del jugador.
+    if (ok && world.get(mx + 10, y, mz) === Block.Wood && world.get(mx + 10, y - 1, mz) === Block.Planks) return y - 3;
+  }
+  return null;
+}
+
+// Bloques que pone el jugador: no se aplasta una zona que ya tenga construcciones.
+const PLAYER_BLOCKS = new Set<Block>([Block.Planks, Block.Workbench, Block.Chest, Block.Farmland, Block.WetFarmland,
+  Block.CropSeed, Block.CropSprout, Block.CropRipe, Block.Glass, Block.Torch, Block.Gold, Block.DungeonBrick]);
+
+function areaIsFree(world: World, ox: number, oz: number): boolean {
+  if (ox < 2 || oz < 2 || ox + VILLAGE_SIZE + 2 > SIZE_X || oz + VILLAGE_SIZE + 2 > SIZE_Z) return false;
+  for (let x = ox - 2; x < ox + VILLAGE_SIZE + 2; x++) {
+    for (let z = oz - 2; z < oz + VILLAGE_SIZE + 2; z++) {
+      for (let y = 1; y < HEIGHT; y++) if (PLAYER_BLOCKS.has(world.get(x, y, z))) return false;
+    }
+  }
+  return true;
+}
+
+// Altura del suelo sin contar árboles.
+function groundHeight(world: World, x: number, z: number): number {
+  let y = HEIGHT - 1;
+  while (y > 0) {
+    const b = world.get(x, y, z);
+    if (b !== Block.Air && b !== Block.Leaves && b !== Block.Wood) break;
+    y--;
+  }
+  return y + 1;
+}
+
+// Altura típica del terreno (mediana) para que la aldea no quede enterrada ni flotando.
+function medianSurface(world: World, x0: number, z0: number, size: number): number {
+  const heights: number[] = [];
+  for (let x = x0; x < x0 + size; x += 2) {
+    for (let z = z0; z < z0 + size; z += 2) {
+      heights.push(groundHeight(world, x, z));
+    }
+  }
+  heights.sort((a, b) => a - b);
+  return heights[Math.floor(heights.length / 2)];
+}
+
+function applyPlacement(p: VillagePlacement): void {
+  VILLAGE_ORIGIN_X = p.x;
+  VILLAGE_ORIGIN_Z = p.z;
+  VILLAGE_Y = p.y;
+  MARKER_X = p.x + 1;
+  MARKER_Z = p.z + 1;
+  SECRET_X = Math.min(SIZE_X - 12, p.x + 52);
+  SECRET_Z = Math.min(SIZE_Z - 10, p.z + 51);
+  SECRET_Y = p.secretY;
+}
+
+// Decide dónde va la aldea antes de crearla: la guardada, la que ya hay en el mundo o una nueva junto al centro.
+export function placeVillage(world: World, saved?: unknown): VillagePlacement {
+  const s = saved as Partial<{ placement: VillagePlacement }> | undefined;
+  const p = s?.placement;
+  if (p && [p.x, p.z, p.y, p.secretY].every((n) => Number.isInteger(n))) {
+    applyPlacement(p);
+    return p;
+  }
+  const cx = Math.floor(SIZE_X / 2) - 8;
+  const cz = Math.floor(SIZE_Z / 2) - 8;
+  // Busca primero una aldea ya construida (partida de un amigo) y si no, un hueco libre cerca del centro.
+  const candidates: Array<[number, number]> = [[cx, cz]];
+  for (let r = 8; r <= 48; r += 8) {
+    for (let a = 0; a < 8; a++) {
+      const ang = (a / 8) * Math.PI * 2;
+      candidates.push([Math.round(cx + Math.cos(ang) * r), Math.round(cz + Math.sin(ang) * r)]);
+    }
+  }
+  for (const [x, z] of candidates) {
+    const y = villageYAt(world, x, z);
+    if (y !== null) {
+      const placement = { x, z, y, secretY: WATER_LEVEL + 1 };
+      applyPlacement(placement);
+      placement.secretY = secretYFromWorld(world);
+      applyPlacement(placement);
+      return placement;
+    }
+  }
+  const free = candidates.find(([x, z]) => areaIsFree(world, x, z)) ?? [cx, cz];
+  const y = Math.max(WATER_LEVEL + 2, Math.min(HEIGHT - 14, medianSurface(world, free[0], free[1], VILLAGE_SIZE)));
+  const placement = { x: free[0], z: free[1], y, secretY: WATER_LEVEL + 1 };
+  applyPlacement(placement);
+  placement.secretY = Math.max(WATER_LEVEL + 1, Math.min(HEIGHT - 12, medianSurface(world, SECRET_X - 3, SECRET_Z - 3, 10)));
+  applyPlacement(placement);
+  return placement;
+}
+
+// Altura del sitio secreto ya construido: fila del cofre.
+function secretYFromWorld(world: World): number {
+  for (let y = HEIGHT - 1; y > 0; y--) if (world.get(SECRET_X + 1, y, SECRET_Z) === Block.Chest) return y;
+  return Math.max(WATER_LEVEL + 1, medianSurface(world, SECRET_X - 3, SECRET_Z - 3, 10));
+}
 
 // Construye la aldea, el sitio secreto y gestiona los tenderos con su botón de compra.
 export class Village {
@@ -38,12 +153,17 @@ export class Village {
   private secretFound = false;
   private lastSecretRewardDay = 0;
   private readonly secretPos = new THREE.Vector3(SECRET_X + 0.5, SECRET_Y, SECRET_Z + 0.5);
+  private readonly placement: VillagePlacement;
 
   constructor(
     private readonly ctx: GameContext,
     private readonly onOpenShop: (id: ShopId) => void,
+    saved?: unknown,
+    build = true,
   ) {
-    this.ensureBuilt();
+    this.placement = placeVillage(ctx.world, saved);
+    this.secretPos.set(SECRET_X + 0.5, SECRET_Y, SECRET_Z + 0.5);
+    if (build) this.ensureBuilt();
     this.registerPlaces();
     this.spawnShopkeepers();
     this.buyButton = this.createBuyButton();
@@ -55,6 +175,7 @@ export class Village {
     if (world.get(MARKER_X, VILLAGE_Y, MARKER_Z) === Block.Planks) return;
 
     this.buildVillageTerrain();
+    this.buildSkirt();
     this.buildRoads();
     this.buildHouse(VILLAGE_ORIGIN_X + 1, VILLAGE_ORIGIN_Z + 1, 'south');
     this.buildHouse(VILLAGE_ORIGIN_X + 11, VILLAGE_ORIGIN_Z + 1, 'south');
@@ -102,6 +223,7 @@ export class Village {
     return {
       secretFound: this.secretFound,
       lastSecretRewardDay: this.lastSecretRewardDay,
+      placement: this.placement,
     };
   }
 
@@ -137,6 +259,30 @@ export class Village {
         for (let y = VILLAGE_Y - 3; y < VILLAGE_Y - 1; y++) world.set(x, y, z, Block.Dirt, false);
         world.set(x, VILLAGE_Y - 1, z, Block.Grass, false);
         for (let y = VILLAGE_Y; y < HEIGHT; y++) world.set(x, y, z, Block.Air, false);
+      }
+    }
+  }
+
+  // Rampa suave alrededor de la explanada: la aldea no queda en un hoyo ni en un acantilado.
+  private buildSkirt(): void {
+    const world = this.ctx.world;
+    const R = 6;
+    const x0 = VILLAGE_ORIGIN_X;
+    const z0 = VILLAGE_ORIGIN_Z;
+    const x1 = x0 + VILLAGE_SIZE - 1;
+    const z1 = z0 + VILLAGE_SIZE - 1;
+    for (let x = x0 - R; x <= x1 + R; x++) {
+      for (let z = z0 - R; z <= z1 + R; z++) {
+        const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
+        const dz = z < z0 ? z0 - z : z > z1 ? z - z1 : 0;
+        const d = Math.max(dx, dz);
+        if (d === 0 || !world.inBounds(x, 0, z)) continue;
+        const natural = groundHeight(world, x, z);
+        const t = Math.round(VILLAGE_Y + (natural - VILLAGE_Y) * (d / (R + 1)));
+        if (Math.abs(natural - VILLAGE_Y) <= 1) continue;
+        for (let y = 1; y < t - 1; y++) if (world.get(x, y, z) === Block.Air || world.get(x, y, z) === Block.Water) world.set(x, y, z, Block.Dirt, false);
+        world.set(x, t - 1, z, t - 1 < WATER_LEVEL ? Block.Sand : Block.Grass, false);
+        for (let y = t; y < HEIGHT; y++) world.set(x, y, z, y < WATER_LEVEL ? Block.Water : Block.Air, false);
       }
     }
   }
@@ -217,8 +363,8 @@ export class Village {
     const world = this.ctx.world;
 
     // Colina de piedra y tierra con cámara interior oculta.
-    for (let x = 52; x <= 60; x++) {
-      for (let z = 52; z <= 59; z++) {
+    for (let x = SECRET_X - 4; x <= SECRET_X + 4; x++) {
+      for (let z = SECRET_Z - 3; z <= SECRET_Z + 4; z++) {
         for (let y = 0; y < SECRET_Y; y++) {
           world.set(x, y, z, Block.Stone, false);
         }
@@ -234,8 +380,8 @@ export class Village {
     }
 
     // Espacio libre frente a la entrada para poder llegar caminando.
-    for (let x = 49; x <= 51; x++) {
-      for (let z = 54; z <= 56; z++) {
+    for (let x = SECRET_X - 7; x <= SECRET_X - 5; x++) {
+      for (let z = SECRET_Z - 1; z <= SECRET_Z + 1; z++) {
         for (let y = 0; y < SECRET_Y - 1; y++) world.set(x, y, z, Block.Dirt, false);
         world.set(x, SECRET_Y - 1, z, Block.Grass, false);
         for (let y = SECRET_Y; y < HEIGHT; y++) world.set(x, y, z, Block.Air, false);
@@ -243,14 +389,14 @@ export class Village {
     }
 
     // Túnel de entrada excavado en la colina.
-    for (let x = 52; x <= 54; x++) {
-      world.set(x, SECRET_Y, 55, Block.Air, false);
-      world.set(x, SECRET_Y + 1, 55, Block.Air, false);
+    for (let x = SECRET_X - 4; x <= SECRET_X - 2; x++) {
+      world.set(x, SECRET_Y, SECRET_Z, Block.Air, false);
+      world.set(x, SECRET_Y + 1, SECRET_Z, Block.Air, false);
     }
 
     // Cámara secreta con cofre en el fondo.
-    for (let x = 55; x <= 58; x++) {
-      for (let z = 54; z <= 57; z++) {
+    for (let x = SECRET_X - 1; x <= SECRET_X + 2; x++) {
+      for (let z = SECRET_Z - 1; z <= SECRET_Z + 2; z++) {
         for (let y = SECRET_Y; y <= SECRET_Y + 2; y++) {
           world.set(x, y, z, Block.Air, false);
         }
@@ -258,9 +404,9 @@ export class Village {
     }
 
     // Entrada disimulada con bloques de hojas y cofre dentro.
-    world.set(52, SECRET_Y, 55, Block.Leaves, false);
-    world.set(52, SECRET_Y + 1, 55, Block.Leaves, false);
-    world.set(57, SECRET_Y, 55, Block.Chest, false);
+    world.set(SECRET_X - 4, SECRET_Y, SECRET_Z, Block.Leaves, false);
+    world.set(SECRET_X - 4, SECRET_Y + 1, SECRET_Z, Block.Leaves, false);
+    world.set(SECRET_X + 1, SECRET_Y, SECRET_Z, Block.Chest, false);
   }
 
   private spawnShopkeepers(): void {

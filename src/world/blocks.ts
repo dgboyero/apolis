@@ -23,6 +23,11 @@ export enum Block {
   LapisOre,
   RedOre,
   DiamondOre,
+  // Bloques de las estructuras (siempre al final para no romper guardados).
+  DungeonBrick,
+  Gold,
+  Glass,
+  Torch,
 }
 
 export interface BlockInfo {
@@ -57,6 +62,10 @@ export const BLOCKS: Record<Block, BlockInfo> = {
   [Block.LapisOre]: { name: 'Lapislázuli', color: 0x1f4fbf, solid: true, placeable: true },
   [Block.RedOre]: { name: 'Piedra roja', color: 0xd1001f, solid: true, placeable: true },
   [Block.DiamondOre]: { name: 'Diamante', color: 0x5ff5f0, solid: true, placeable: true },
+  [Block.DungeonBrick]: { name: 'Ladrillo de mazmorra', color: 0x4a4d57, solid: true, placeable: true },
+  [Block.Gold]: { name: 'Bloque de oro', color: 0xf2c94c, solid: true, placeable: true },
+  [Block.Glass]: { name: 'Cristal', color: 0x9be7ff, solid: true, transparent: true, placeable: true },
+  [Block.Torch]: { name: 'Antorcha', color: 0xffb300, solid: false, transparent: true, placeable: true },
 };
 
 export const PLACEABLE: Block[] = (Object.keys(BLOCKS) as unknown as Block[])
