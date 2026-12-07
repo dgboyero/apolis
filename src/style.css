@@ -82,6 +82,7 @@ body .chapter-menu button { min-height: 56px; }
   .lobby [data-choices] > * { grid-column: 1; }
   .lobby [data-choices] > .lobby-actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
   .settings p { margin: 4px 0 2px; }
+  #message { top: 37%; font-size: 26px; }
   /* Altavoz a la derecha del libro para no chocar con la cruceta */
   body.touch #audio-holder { top: 120px !important; left: 80px !important; }
 }

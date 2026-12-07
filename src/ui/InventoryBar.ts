@@ -75,6 +75,11 @@ export class InventoryBar {
       this.badges[i].textContent = isCreative ? '∞' : String(count);
       this.slots[i].classList.toggle('empty', !isCreative && count === 0);
     });
+    // Si el bloque elegido se ha acabado (o nunca lo tuviste), se elige el primero que tengas.
+    if (!isCreative && this.inventory.count(this.block) === 0) {
+      const next = PLACEABLE.findIndex((b) => this.inventory.count(b) > 0);
+      if (next >= 0) this.select(next);
+    }
     this.creativeBtn.classList.toggle('active', isCreative);
     this.creativeBtn.setAttribute('aria-pressed', String(isCreative));
   }

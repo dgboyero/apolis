@@ -74,6 +74,8 @@ export class Family {
   private juncalStrollTimer = 3;
 
   private tutorialDone = false;
+  // Mientras está el tutorial guiado de inicio, David espera para no pisarlo.
+  pauseTips = false;
   private tutorialIndex = 0;
   private tutorialTimer = 1.5;
 
@@ -237,7 +239,7 @@ export class Family {
   }
 
   private updateTutorial(dt: number): void {
-    if (this.tutorialDone) return;
+    if (this.tutorialDone || this.pauseTips) return;
     this.tutorialTimer -= dt;
     if (this.tutorialTimer > 0) return;
 

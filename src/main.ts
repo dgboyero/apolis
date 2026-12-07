@@ -46,6 +46,7 @@ import {
 import { Treasures } from './structures/Treasures';
 import { Helpers } from './structures/Helpers';
 import { Bosses } from './structures/Bosses';
+import { Tutorial, tutorialDone } from './ui/Tutorial';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
@@ -261,6 +262,7 @@ refreshCounts();
 
 // Multijugador
 let playing = false;
+let tutorial: Tutorial | null = null;
 let isGuest = false;
 const remotePlayers = new RemotePlayers();
 scene.add(remotePlayers.group);
@@ -512,6 +514,7 @@ input.onBreak = () => {
   }
   world.set(...hit.hit, Block.Air);
   audio.play('break');
+  tutorial?.notify('break');
   inventory.collectBlock(b);
   g.family.onBlockBroken();
 };
@@ -538,6 +541,7 @@ input.onPlace = () => {
   if (!inventory.remove(hotbar.block, 1)) return;
   world.set(x, y, z, hotbar.block);
   audio.play('place');
+  tutorial?.notify('place');
 };
 // Tecla E: mochila en PC.
 addEventListener('keydown', (e) => {
@@ -633,6 +637,9 @@ new Lobby(startEl, net, async () => {
   refreshCounts();
   startEl.hidden = true;
   playing = true;
+  // Tutorial solo la primera vez (?tutorial lo repite para probarlo).
+  if (new URLSearchParams(location.search).has('tutorial')) localStorage.removeItem('apolis.tutorial');
+  if (!tutorialDone()) tutorial = new Tutorial(ctx, input.isTouch);
 });
 // Selector de modo y dificultad dentro de la pantalla de inicio, debajo del nombre.
 mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
@@ -694,6 +701,11 @@ function frame(): void {
     g.chapters.update(dt, !panelOpen() && !isCapturing(ctx));
     checkFightTarget(dt);
     updateMood(dt);
+    g.family.pauseTips = !!tutorial?.active;
+    if (tutorial?.active) {
+      if (g.crafting.isOpen) tutorial.notify('backpack');
+      tutorial.update(dt);
+    }
   }
   worldMesh.update(player.pos, input.isTouch ? 4 : 6);
   clouds.update(dt, player.pos);
