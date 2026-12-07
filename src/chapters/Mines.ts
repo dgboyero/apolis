@@ -111,6 +111,17 @@ const OVERLAY = `
   position: absolute; top: 50%; left: 50%; width: 40px; height: 40px;
   margin: -20px; border-radius: 50%; background: #a68fc3; pointer-events: none;
 }
+/* Móvil en horizontal: los mandos van encima de los lados para que la cueva se vea más grande. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .apolis-mines .mine-layout { position: relative; grid-template-rows: auto minmax(0, 1fr); }
+  .apolis-mines .mine-controls {
+    position: absolute; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right));
+    bottom: max(8px, env(safe-area-inset-bottom)); align-items: flex-end; pointer-events: none;
+  }
+  .apolis-mines .mine-controls > * { pointer-events: auto; }
+  .apolis-mines .mine-actions { flex: 0 1 auto; flex-direction: column; align-items: flex-end; }
+  .apolis-mines .mine-stick { flex-basis: 110px; width: 110px; height: 110px; }
+}
 </style>
 <div class="mine-layout">
   <header class="mine-top">

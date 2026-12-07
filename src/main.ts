@@ -48,6 +48,7 @@ import { Helpers } from './structures/Helpers';
 import { Bosses } from './structures/Bosses';
 import { Tutorial, tutorialDone } from './ui/Tutorial';
 import { DailyReward } from './ui/DailyReward';
+import { addContextButton } from './ui/ContextActions';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
@@ -331,7 +332,7 @@ fightBtn.id = 'btn-fight';
 fightBtn.type = 'button';
 fightBtn.textContent = '⚔️ ¡Luchar!';
 fightBtn.hidden = true;
-ctx.hud.appendChild(fightBtn);
+addContextButton(ctx.hud, fightBtn);
 let fightTarget: FightOpts | null = null;
 let fightCheckTimer = 0;
 fightBtn.addEventListener('pointerdown', (e) => {
@@ -465,6 +466,8 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
   if (choice.kind === 'build') return startBuildChallenges(true);
   inChapter = true;
   audio.setWalking(0, true, 'grass');
+  // Cada capítulo con su música (al volver, updateMood pone la del mundo).
+  audio.setMood(choice.kind === 'mines' ? 'dungeon' : choice.kind === 'race' ? 'fight' : choice.kind === 'rpg' ? 'village' : 'day');
   fightBtn.hidden = true;
   if (document.pointerLockElement) document.exitPointerLock();
   const touchEl = document.getElementById('touch');
@@ -490,7 +493,9 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
       if (res.result === 'win') {
         const p = loadProgress();
         if (level > p.platform) saveProgress({ ...p, platform: level });
-        health.say(`¡Nivel ${level} superado! ${res.coins} monedas`);
+        // Premio por llegar a la meta aunque no se cojan monedas (como en la carrera).
+        inventory.add('coins', 5);
+        health.say(`¡Nivel ${level} superado! ${res.coins + 5} monedas`);
         family('chapter');
       }
     } else {
@@ -514,6 +519,7 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
     ctx.hud.style.visibility = '';
     if (touchEl) touchEl.style.visibility = '';
     clock.getDelta();
+    moodTimer = 0;
     inChapter = false;
   }
 }
@@ -586,9 +592,11 @@ input.onPlace = () => {
   }
   const [x, y, z] = hit.prev;
   if (player.overlapsBlock(x, y, z)) return;
-  if (!inventory.remove(hotbar.block, 1)) return;
-  world.set(x, y, z, hotbar.block);
-  placeHooks.forEach((hook) => hook(x, y, z, hotbar.block));
+  // Se guarda antes de gastarlo: al poner el último, la barra salta a otro bloque.
+  const block = hotbar.block;
+  if (!inventory.remove(block, 1)) return;
+  world.set(x, y, z, block);
+  placeHooks.forEach((hook) => hook(x, y, z, block));
   audio.play('place');
   tutorial?.notify('place');
   family('place');
@@ -788,7 +796,8 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges } });
+  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges,
+    audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }
 if (new URLSearchParams(location.search).has('prueba')) {
   Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, entitySync, ctx, game: () => game } });
