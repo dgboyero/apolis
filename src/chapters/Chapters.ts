@@ -4,7 +4,7 @@ import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
 
 // Capítulos de otros géneros: se entra por un portal del mundo o desde el menú de capítulos.
-export type ChapterKind = 'mines' | 'platform' | 'rpg' | 'treasure' | 'race';
+export type ChapterKind = 'mines' | 'platform' | 'rpg' | 'treasure' | 'race' | 'build';
 
 export interface ChapterChoice {
   kind: ChapterKind;
@@ -48,6 +48,17 @@ export function saveProgress(p: ChapterProgress): void {
     localStorage.setItem(PROGRESS_KEY, JSON.stringify(p));
   } catch {
     // Sin guardado se puede jugar igual.
+  }
+}
+
+// Medallas de los retos de construcción para el libro (se guardan en BuildChallenges).
+function buildMedals(): string {
+  try {
+    const raw = JSON.parse(localStorage.getItem('apolis.medals') ?? '{}') as Record<string, unknown>;
+    const n = Object.keys(raw ?? {}).filter((k) => k.startsWith('build.')).length;
+    return n ? ` 🏅${n}` : '';
+  } catch {
+    return '';
   }
 }
 
@@ -189,6 +200,7 @@ export class Chapters {
       ['🗡️ Aventura 2', { kind: 'rpg', level: 2 }, p.rpg >= 1],
       ['🏁 Carrera', { kind: 'race', level: 1 }, true],
       ['🗺️ Búsqueda del tesoro', { kind: 'treasure', level: 1 }, true],
+      [`🏗️ Retos de construcción${buildMedals()}`, { kind: 'build', level: 1 }, true],
     ];
     this.menu.innerHTML = '<h2>Capítulos</h2>';
     for (const [label, choice, open] of rows) {
