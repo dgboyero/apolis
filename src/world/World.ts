@@ -1,0 +1,107 @@
+import { Block, BLOCKS } from './blocks';
+import { fbm, mulberry32 } from './noise';
+
+export const SIZE_X = 64;
+export const SIZE_Z = 64;
+export const HEIGHT = 32;
+export const WATER_LEVEL = 8;
+
+export type ChangeSource = 'local' | 'remote' | 'system';
+
+export interface RayHit {
+  hit: [number, number, number];
+  prev: [number, number, number];
+}
+
+export class World {
+  readonly data = new Uint8Array(SIZE_X * SIZE_Z * HEIGHT);
+  // source: 'local' (este jugador), 'remote' (llega por red) o 'system' (granja, carga de partida).
+  private listeners: Array<(x: number, y: number, z: number, b: Block, source: ChangeSource) => void> = [];
+
+  constructor(readonly seed = 1234) {
+    this.generate();
+  }
+
+  inBounds(x: number, y: number, z: number): boolean {
+    return x >= 0 && x < SIZE_X && z >= 0 && z < SIZE_Z && y >= 0 && y < HEIGHT;
+  }
+
+  get(x: number, y: number, z: number): Block {
+    if (!this.inBounds(x, y, z)) return y < 0 ? Block.Stone : Block.Air;
+    return this.data[x + z * SIZE_X + y * SIZE_X * SIZE_Z] as Block;
+  }
+
+  set(x: number, y: number, z: number, b: Block, notify = true, source: ChangeSource = 'local'): void {
+    if (!this.inBounds(x, y, z)) return;
+    this.data[x + z * SIZE_X + y * SIZE_X * SIZE_Z] = b;
+    if (notify) this.listeners.forEach((l) => l(x, y, z, b, source));
+  }
+
+  isSolid(x: number, y: number, z: number): boolean {
+    // Bordes del mapa: pared invisible para no caerse del mundo.
+    if (x < 0 || x >= SIZE_X || z < 0 || z >= SIZE_Z || y < 0) return true;
+    return BLOCKS[this.get(x, y, z)].solid;
+  }
+
+  onChange(fn: (x: number, y: number, z: number, b: Block, source: ChangeSource) => void): void {
+    this.listeners.push(fn);
+  }
+
+  surfaceHeight(x: number, z: number): number {
+    for (let y = HEIGHT - 1; y >= 0; y--) if (this.isSolid(x, y, z)) return y + 1;
+    return 0;
+  }
+
+  private generate(): void {
+    const rnd = mulberry32(this.seed);
+    for (let x = 0; x < SIZE_X; x++) {
+      for (let z = 0; z < SIZE_Z; z++) {
+        const h = Math.floor(4 + fbm(x / 24, z / 24, this.seed) * 14);
+        for (let y = 0; y < h; y++) {
+          let b = Block.Stone;
+          if (y === h - 1) b = h <= WATER_LEVEL + 1 ? Block.Sand : Block.Grass;
+          else if (y >= h - 3) b = h <= WATER_LEVEL + 1 ? Block.Sand : Block.Dirt;
+          this.set(x, y, z, b, false);
+        }
+        for (let y = h; y < WATER_LEVEL; y++) this.set(x, y, z, Block.Water, false);
+      }
+    }
+    // Árboles sencillos sobre la hierba.
+    for (let i = 0; i < 40; i++) {
+      const x = 2 + Math.floor(rnd() * (SIZE_X - 4));
+      const z = 2 + Math.floor(rnd() * (SIZE_Z - 4));
+      const y = this.surfaceHeight(x, z);
+      if (this.get(x, y - 1, z) !== Block.Grass || y + 6 >= HEIGHT) continue;
+      for (let t = 0; t < 4; t++) this.set(x, y + t, z, Block.Wood, false);
+      for (let dx = -2; dx <= 2; dx++)
+        for (let dz = -2; dz <= 2; dz++)
+          for (let dy = 3; dy <= 5; dy++) {
+            if (Math.abs(dx) + Math.abs(dz) + (dy - 3) > 3) continue;
+            if (this.get(x + dx, y + dy, z + dz) === Block.Air) this.set(x + dx, y + dy, z + dz, Block.Leaves, false);
+          }
+    }
+  }
+
+  // Recorrido de vóxeles (DDA): primer bloque sólido en la dirección de la mirada.
+  raycast(o: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, maxDist: number): RayHit | null {
+    let x = Math.floor(o.x), y = Math.floor(o.y), z = Math.floor(o.z);
+    const sx = Math.sign(d.x), sy = Math.sign(d.y), sz = Math.sign(d.z);
+    const tdx = Math.abs(1 / d.x), tdy = Math.abs(1 / d.y), tdz = Math.abs(1 / d.z);
+    let tmx = sx > 0 ? (x + 1 - o.x) * tdx : (o.x - x) * tdx;
+    let tmy = sy > 0 ? (y + 1 - o.y) * tdy : (o.y - y) * tdy;
+    let tmz = sz > 0 ? (z + 1 - o.z) * tdz : (o.z - z) * tdz;
+    let prev: [number, number, number] = [x, y, z];
+    let t = 0;
+    while (t <= maxDist) {
+      if (this.inBounds(x, y, z)) {
+        const b = this.get(x, y, z);
+        if (BLOCKS[b].solid || b >= Block.CropSeed) return { hit: [x, y, z], prev };
+      }
+      prev = [x, y, z];
+      if (tmx < tmy && tmx < tmz) { x += sx; t = tmx; tmx += tdx; }
+      else if (tmy < tmz) { y += sy; t = tmy; tmy += tdy; }
+      else { z += sz; t = tmz; tmz += tdz; }
+    }
+    return null;
+  }
+}

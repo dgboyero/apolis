@@ -1,0 +1,18 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; font-family: system-ui, sans-serif; }
+#app canvas { display: block; }
+#hud { position: fixed; inset: 0; pointer-events: none; }
+#crosshair { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #fff; font-size: 28px; text-shadow: 0 0 3px #000; }
+#hotbar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto; }
+#hotbar .slot { width: 46px; height: 46px; border: 3px solid rgba(0,0,0,.5); border-radius: 6px; }
+#hotbar .slot.sel { border-color: #fff; }
+#help { position: absolute; top: 8px; left: 8px; color: #fff; font-size: 12px; text-shadow: 0 0 3px #000; }
+#touch { display: none; }
+body.touch #touch { display: block; }
+body.touch #help { display: none; }
+#stick { position: fixed; left: 30px; bottom: 90px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,255,255,.2); border: 2px solid rgba(255,255,255,.4); }
+#knob { position: absolute; left: 40px; top: 40px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.6); }
+#buttons { position: fixed; right: 24px; bottom: 90px; display: grid; grid-template-columns: 70px 70px; gap: 12px; }
+#buttons button { width: 70px; height: 70px; border-radius: 50%; border: 2px solid rgba(255,255,255,.5); background: rgba(0,0,0,.35); color: #fff; font-size: 28px; }
+#btn-jump { grid-column: 1 / span 2; justify-self: center; }
+#start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.4); }
+#start-btn { font-size: 32px; padding: 16px 48px; border-radius: 12px; border: none; background: #5cb85c; color: #fff; }

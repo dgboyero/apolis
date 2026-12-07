@@ -1,0 +1,46 @@
+// Catálogo de bloques. Añadir un bloque nuevo = una entrada aquí.
+export enum Block {
+  Air = 0,
+  Grass,
+  Dirt,
+  Stone,
+  Sand,
+  Water,
+  Wood,
+  Leaves,
+  Planks,
+  Farmland,
+  WetFarmland,
+  CropSeed,
+  CropSprout,
+  CropRipe,
+}
+
+export interface BlockInfo {
+  name: string;
+  color: number;
+  solid: boolean;
+  transparent?: boolean;
+  placeable?: boolean;
+}
+
+export const BLOCKS: Record<Block, BlockInfo> = {
+  [Block.Air]: { name: 'Aire', color: 0x000000, solid: false, transparent: true },
+  [Block.Grass]: { name: 'Hierba', color: 0x5cb85c, solid: true, placeable: true },
+  [Block.Dirt]: { name: 'Tierra', color: 0x8b5a2b, solid: true, placeable: true },
+  [Block.Stone]: { name: 'Piedra', color: 0x8a8a8a, solid: true, placeable: true },
+  [Block.Sand]: { name: 'Arena', color: 0xe6d690, solid: true, placeable: true },
+  [Block.Water]: { name: 'Agua', color: 0x3a7bd5, solid: false, transparent: true },
+  [Block.Wood]: { name: 'Tronco', color: 0x6b4226, solid: true, placeable: true },
+  [Block.Leaves]: { name: 'Hojas', color: 0x3e8e41, solid: true, placeable: true },
+  [Block.Planks]: { name: 'Tablones', color: 0xc8a165, solid: true, placeable: true },
+  [Block.Farmland]: { name: 'Tierra arada', color: 0x6e4a2a, solid: true },
+  [Block.WetFarmland]: { name: 'Tierra regada', color: 0x4a3020, solid: true },
+  [Block.CropSeed]: { name: 'Semilla', color: 0x9acd32, solid: false, transparent: true },
+  [Block.CropSprout]: { name: 'Brote', color: 0x7fbf3f, solid: false, transparent: true },
+  [Block.CropRipe]: { name: 'Cosecha', color: 0xffc107, solid: false, transparent: true },
+};
+
+export const PLACEABLE: Block[] = (Object.keys(BLOCKS) as unknown as Block[])
+  .map(Number)
+  .filter((b) => BLOCKS[b as Block].placeable) as Block[];
