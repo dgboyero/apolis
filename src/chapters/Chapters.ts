@@ -4,7 +4,7 @@ import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
 
 // Capítulos de otros géneros: se entra por un portal del mundo o desde el menú de capítulos.
-export type ChapterKind = 'mines' | 'platform' | 'rpg';
+export type ChapterKind = 'mines' | 'platform' | 'rpg' | 'treasure' | 'race';
 
 export interface ChapterChoice {
   kind: ChapterKind;
@@ -187,6 +187,8 @@ export class Chapters {
       ['🏃 Saltos 3', { kind: 'platform', level: 3 }, p.platform >= 2],
       ['🗡️ Aventura 1', { kind: 'rpg', level: 1 }, true],
       ['🗡️ Aventura 2', { kind: 'rpg', level: 2 }, p.rpg >= 1],
+      ['🏁 Carrera', { kind: 'race', level: 1 }, true],
+      ['🗺️ Búsqueda del tesoro', { kind: 'treasure', level: 1 }, true],
     ];
     this.menu.innerHTML = '<h2>Capítulos</h2>';
     for (const [label, choice, open] of rows) {
@@ -293,6 +295,7 @@ function injectStyles(): void {
     .chapter-menu button{min-height:52px;border-radius:12px;border:0;font-size:19px;font-weight:700;background:#3d5afe;color:#fff}
     .chapter-menu button:disabled{background:#555;color:#bbb}
     .chapter-menu .chapter-close{background:#777}
+    @media (max-height:500px){.chapter-menu{display:grid;grid-template-columns:1fr 1fr}.chapter-menu h2,.chapter-menu .chapter-close{grid-column:1/-1}}
   `;
   document.head.appendChild(style);
 }
