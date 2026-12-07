@@ -29,6 +29,7 @@ export class Farming {
     this.loadWetSoil();
 
     world.onChange((x, y, z, block) => {
+      if (x < 0) return;
       const index = voxelIndex(x, y, z);
 
       if (isCrop(block)) this.crops.add(index);

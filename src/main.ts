@@ -18,13 +18,14 @@ import { RemotePlayers } from './net/RemotePlayers';
 import { loadSettings, mountSettings } from './game/Settings';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// En móvil basta 1.5: se ve nítido y ahorra mucha batería.
+renderer.setPixelRatio(Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
 document.getElementById('app')!.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x7ec8e3);
-const fog = new THREE.Fog(0x7ec8e3, 30, 90);
+const fog = new THREE.Fog(0x7ec8e3, 40, 110);
 scene.fog = fog;
 const hemi = new THREE.HemisphereLight(0xffffff, 0x556644, 0.9);
 scene.add(hemi);
@@ -32,7 +33,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 0.8);
 sun.position.set(30, 60, 20);
 scene.add(sun);
 
-const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 130);
 
 const world = new World(Date.now() % 100000);
 const worldMesh = new WorldMesh(world);
@@ -140,6 +141,8 @@ input.onPlace = () => {
 };
 
 // Guardado en el dispositivo (solo partida propia, no la de un amigo).
+// Cada formato de mundo usa su propia ranura: las partidas antiguas no se borran nunca.
+const SAVE_SLOT = 'mundo256';
 const saveGame = new SaveGame();
 const collect = (): SaveData => ({
   version: 1,
@@ -149,7 +152,7 @@ const collect = (): SaveData => ({
   extras: { time: dayNight.serialize(), farming: farming.serialize(), inventory: inventory.serialize() },
 });
 let stopAuto: () => void = () => {};
-const savedGame = saveGame.load('default').then((s) => {
+const savedGame = saveGame.load(SAVE_SLOT).then((s) => {
   if (!s) return false;
   world.loadData(s.world);
   farming.deserialize(s.extras.farming);
@@ -162,7 +165,7 @@ const savedGame = saveGame.load('default').then((s) => {
 });
 saveGame.mountNewWorldButton(async () => {
   stopAuto();
-  await saveGame.remove('default');
+  await saveGame.remove(SAVE_SLOT);
   location.reload();
 });
 
@@ -171,7 +174,7 @@ new Lobby(startEl, net, async () => {
   isGuest = net.seed !== world.seed;
   const hadSave = await savedGame;
   if (isGuest || !hadSave) spawn();
-  if (!isGuest) stopAuto = saveGame.startAutoSave('default', collect);
+  if (!isGuest) stopAuto = saveGame.startAutoSave(SAVE_SLOT, collect);
   inventory.creative = settings.mode === 'creative';
   refreshCounts();
   startEl.hidden = true;
@@ -215,6 +218,7 @@ renderer.setAnimationLoop(() => {
     health.update(dt);
     dayNight.update(dt);
   }
+  worldMesh.update(player.pos);
   clockUi.update();
   cropMesh.update();
   remotePlayers.update(dt);

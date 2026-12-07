@@ -14,6 +14,8 @@ export enum Block {
   CropSeed,
   CropSprout,
   CropRipe,
+  Workbench,
+  Chest,
 }
 
 export interface BlockInfo {
@@ -39,8 +41,12 @@ export const BLOCKS: Record<Block, BlockInfo> = {
   [Block.CropSeed]: { name: 'Semilla', color: 0x9acd32, solid: false, transparent: true },
   [Block.CropSprout]: { name: 'Brote', color: 0x7fbf3f, solid: false, transparent: true },
   [Block.CropRipe]: { name: 'Cosecha', color: 0xffc107, solid: false, transparent: true },
+  [Block.Workbench]: { name: 'Mesa de trabajo', color: 0xb5835a, solid: true, placeable: true },
+  [Block.Chest]: { name: 'Cofre', color: 0x8d5524, solid: true, placeable: true },
 };
 
 export const PLACEABLE: Block[] = (Object.keys(BLOCKS) as unknown as Block[])
   .map(Number)
   .filter((b) => BLOCKS[b as Block].placeable) as Block[];
+
+export const isCropBlock = (b: Block): boolean => b >= Block.CropSeed && b <= Block.CropRipe;

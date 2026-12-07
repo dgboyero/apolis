@@ -1,10 +1,10 @@
-import { Block, BLOCKS } from './blocks';
+import { Block, BLOCKS, isCropBlock } from './blocks';
 import { fbm, mulberry32 } from './noise';
 
-export const SIZE_X = 64;
-export const SIZE_Z = 64;
-export const HEIGHT = 32;
-export const WATER_LEVEL = 8;
+export const SIZE_X = 256;
+export const SIZE_Z = 256;
+export const HEIGHT = 48;
+export const WATER_LEVEL = 12;
 
 export type ChangeSource = 'local' | 'remote' | 'system';
 
@@ -47,7 +47,8 @@ export class World {
   loadData(buf: Uint8Array): void {
     if (buf.length !== this.data.length) return;
     this.data.set(buf);
-    this.listeners.forEach((l) => l(0, 0, 0, this.get(0, 0, 0), 'system'));
+    // x = -1 indica «todo el mundo ha cambiado».
+    this.listeners.forEach((l) => l(-1, 0, 0, Block.Air, 'system'));
   }
 
   onChange(fn: (x: number, y: number, z: number, b: Block, source: ChangeSource) => void): void {
@@ -63,7 +64,10 @@ export class World {
     const rnd = mulberry32(this.seed);
     for (let x = 0; x < SIZE_X; x++) {
       for (let z = 0; z < SIZE_Z; z++) {
-        const h = Math.floor(4 + fbm(x / 24, z / 24, this.seed) * 14);
+        // Colinas suaves y algunas montañas grandes.
+        const hills = fbm(x / 32, z / 32, this.seed);
+        const mountains = Math.max(0, fbm(x / 90, z / 90, this.seed + 7) - 0.5) * 2;
+        const h = Math.min(HEIGHT - 8, Math.floor(6 + hills * 16 + mountains * mountains * 26));
         for (let y = 0; y < h; y++) {
           let b = Block.Stone;
           if (y === h - 1) b = h <= WATER_LEVEL + 1 ? Block.Sand : Block.Grass;
@@ -74,7 +78,7 @@ export class World {
       }
     }
     // Árboles sencillos sobre la hierba.
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 700; i++) {
       const x = 2 + Math.floor(rnd() * (SIZE_X - 4));
       const z = 2 + Math.floor(rnd() * (SIZE_Z - 4));
       const y = this.surfaceHeight(x, z);
@@ -102,7 +106,7 @@ export class World {
     while (t <= maxDist) {
       if (this.inBounds(x, y, z)) {
         const b = this.get(x, y, z);
-        if (BLOCKS[b].solid || b >= Block.CropSeed) return { hit: [x, y, z], prev };
+        if (BLOCKS[b].solid || isCropBlock(b)) return { hit: [x, y, z], prev };
       }
       prev = [x, y, z];
       if (tmx < tmy && tmx < tmz) { x += sx; t = tmx; tmx += tdx; }

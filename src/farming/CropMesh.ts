@@ -28,11 +28,14 @@ export class CropMesh {
   private readonly matrix = new THREE.Matrix4();
 
   constructor(world: World) {
-    world.data.forEach((value, index) => {
-      const block = value as Block;
-      if (isCrop(block)) this.track(index, block);
-    });
-    world.onChange((x, y, z, block) => this.track(voxelIndex(x, y, z), block));
+    const scan = () =>
+      world.data.forEach((value, index) => {
+        const block = value as Block;
+        if (isCrop(block) || this.crops.has(index)) this.track(index, block);
+      });
+    scan();
+    // x < 0: el mundo entero ha cambiado (partida cargada o recibida), se vuelve a buscar.
+    world.onChange((x, y, z, block) => (x < 0 ? scan() : this.track(voxelIndex(x, y, z), block)));
     this.update();
   }
 
