@@ -8,12 +8,13 @@ export function injectFunStyles(): void {
   const style = document.createElement('style');
   style.id = STYLE_ID;
   style.textContent = `
-    .fun-btn{position:absolute;top:120px;left:148px;width:56px;height:56px;border-radius:14px;border:2px solid #fff;
+    .fun-btn{position:absolute;bottom:calc(max(12px,env(safe-area-inset-bottom)) + clamp(100px,36vh,130px) + 8px);left:calc(var(--edge,10px) + var(--tap,56px) + var(--gap,6px) + 6px);width:var(--tap,56px);height:var(--tap,56px);border-radius:14px;border:2px solid #fff;
       background:rgba(0,0,0,.45);color:#fff;font-size:27px;pointer-events:auto;padding:0;touch-action:manipulation}
     .fun-btn .fun-badge{position:absolute;bottom:-9px;left:50%;transform:translateX(-50%);background:#ffd23f;color:#3a2a00;
       font:800 12px system-ui,sans-serif;border-radius:9px;padding:1px 6px;white-space:nowrap;box-shadow:0 1px 3px #0008}
     .fun-btn .fun-dot{position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;background:#ff4d6d;
       color:#fff;font:800 13px/18px system-ui;text-align:center}
+    .fun-btn .fun-badge[hidden],.fun-btn .fun-dot[hidden]{display:none}
     .fun-btn.pulse{animation:funPulse 1.2s ease-in-out infinite}
     @keyframes funPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
     .fun-panel{position:fixed;inset:0;margin:auto;width:min(96vw,780px);height:min(94vh,560px);display:flex;flex-direction:column;

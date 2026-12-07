@@ -56,6 +56,7 @@ export class Fun {
     this.button.title = 'Diversión: mascota, estrellas, carreras y más';
     this.button.setAttribute('aria-label', 'Diversión');
     this.badge.className = 'fun-badge';
+    this.badge.hidden = true;
     this.dot.className = 'fun-dot';
     this.dot.textContent = '!';
     this.button.append(this.badge, this.dot);
