@@ -4,7 +4,9 @@ import type { Difficulty } from '../game/Settings';
 import { Block } from '../world/blocks';
 import { HEIGHT } from '../world/World';
 import { makeMonsterModel, type MonsterKind } from './BestiaryModels';
-import { isCapturing, visibleHitDistance } from './MobSupport';
+import {
+  allPlayers, isCapturing, lerpAngle, nearestPlayer, visibleHitDistance, type Prize, type SyncEntity,
+} from './MobSupport';
 
 type Loot = readonly [item: string, label: string];
 
@@ -43,6 +45,10 @@ const barFill = new THREE.SpriteMaterial({ color: 0x8af09a, depthWrite: false })
 const dustMaterial = new THREE.PointsMaterial({ color: 0xf6c385, size: 0.14 });
 
 interface Monster {
+  id: number;
+  // Solo en el invitado: último dato del anfitrión.
+  target: THREE.Vector3;
+  rot: number;
   kind: MonsterKind;
   small: boolean;
   nocturnal: boolean;
@@ -98,6 +104,10 @@ export class Bestiary {
   private audio: AudioContext | null = null;
   private gruntAt = 0;
   private voice: OscillatorNode | null = null;
+  private nextId = 1;
+  // Invitado en partida de otro: el anfitrión mueve los monstruos y aquí solo se dibujan.
+  replica = false;
+  onRemoteHit: ((id: number, power: number) => void) | null = null;
 
   constructor(private readonly ctx: GameContext) {
     this.dustGeometry.setAttribute('position', this.dustPositions);
@@ -154,15 +164,123 @@ export class Bestiary {
     const mob = hit && active.find((entry) => entry.model === hit.model);
     if (!mob) return false;
 
+    if (this.replica) {
+      this.onRemoteHit?.(mob.id, power);
+      return true;
+    }
+    const prize = this.damage(mob, power);
+    if (prize) {
+      for (const [item, count] of prize.items) this.ctx.inventory.add(item, count);
+      if (prize.text) this.ctx.say(prize.text);
+    }
+    return true;
+  }
+
+  // Anfitrión: golpe de otro jugador. Devuelve su premio si lo ha vencido.
+  hitById(id: number, power: number): Prize | null {
+    if (this.replica || this.ctx.settings.difficulty === 'peaceful') return null;
+    const mob = this.monsters.find((entry) => entry.id === id && entry.sinking === 0);
+    return mob ? this.damage(mob, Math.max(1, Math.min(2, power))) : null;
+  }
+
+  // Anfitrión: monstruos para mandar a los demás. state: negativo al hundirse, vida si se ve la barra.
+  syncList(): SyncEntity[] {
+    return this.monsters.map((mob) => ({
+      id: mob.id,
+      kind: KINDS.indexOf(mob.kind) + (mob.small ? 8 : 0),
+      x: mob.pos.x, y: mob.pos.y, z: mob.pos.z,
+      rot: mob.model.rotation.y,
+      state: mob.sinking > 0 ? -Math.min(1, mob.sinking / SINK_DURATION)
+        : this.time < mob.barUntil ? Math.max(0.01, mob.hp / mob.maxHp) : 0,
+    }));
+  }
+
+  // Invitado: crea, mueve o quita copias según lo que manda el anfitrión.
+  applySync(list: readonly SyncEntity[]): void {
+    const seen = new Set<number>();
+    for (const entry of list) {
+      const kind = KINDS[entry.kind & 7];
+      if (!kind) continue;
+      const small = (entry.kind & 8) !== 0;
+      seen.add(entry.id);
+      let mob = this.monsters.find((m) => m.id === entry.id);
+      if (!mob || mob.kind !== kind || mob.small !== small) {
+        if (mob) this.removeMonster(this.monsters.indexOf(mob));
+        this.candidate.set(entry.x, entry.y, entry.z);
+        mob = this.addMonster(kind, this.candidate, false, small);
+        mob.id = entry.id;
+        mob.model.rotation.y = entry.rot;
+      }
+      mob.target.set(entry.x, entry.y, entry.z);
+      mob.rot = entry.rot;
+      if (mob.pos.distanceToSquared(mob.target) > 36) mob.pos.copy(mob.target);
+      if (entry.state < 0) {
+        mob.sinking = Math.max(mob.sinking, -entry.state * SINK_DURATION, 0.001);
+      } else {
+        mob.sinking = 0;
+        if (entry.state > 0) {
+          mob.barUntil = this.time + 0.5;
+          mob.fill.scale.x = 0.66 * mob.scale * Math.min(1, entry.state);
+        }
+      }
+    }
+    for (let i = this.monsters.length - 1; i >= 0; i--) {
+      if (!seen.has(this.monsters[i].id)) this.removeMonster(i);
+    }
+  }
+
+  private damage(mob: Monster, power: number): Prize | null {
     mob.hp -= power;
     if (mob.hp > 0) {
       mob.barUntil = this.time + 2;
       mob.bar.visible = true;
       mob.fill.scale.x = 0.66 * mob.scale * mob.hp / mob.maxHp;
-    } else {
-      this.defeat(mob);
+      return null;
     }
-    return true;
+    return this.defeat(mob);
+  }
+
+  // Invitado: las copias se acercan al dato del anfitrión y atacan al jugador de este móvil.
+  private replicaStep(dt: number): void {
+    this.time += dt;
+    const canAttack = this.ctx.settings.mode === 'survival' && !isCapturing(this.ctx) &&
+      this.ctx.settings.difficulty !== 'peaceful';
+    if (canAttack) this.applyPush(dt);
+    else this.push.set(0, 0);
+    const weight = 1 - Math.exp(-10 * dt);
+    for (const mob of this.monsters) {
+      mob.pos.lerp(mob.target, weight);
+      mob.model.rotation.y = lerpAngle(mob.model.rotation.y, mob.rot, weight);
+      if (mob.sinking > 0) mob.sinking = Math.min(SINK_DURATION, mob.sinking + dt);
+      else if (canAttack) this.attackLocal(mob);
+      this.pose(mob);
+    }
+    this.updateBones(dt, canAttack, true);
+  }
+
+  private attackLocal(mob: Monster): void {
+    if (this.time < mob.attackAt) return;
+    const { player } = this.ctx;
+    const species = SPECIES[mob.kind];
+    const distance = Math.hypot(player.pos.x - mob.pos.x, player.pos.z - mob.pos.z);
+    if (distance > 12) return;
+    this.source.copy(mob.pos);
+    this.source.y += species.height * mob.scale * 0.7;
+    this.aim.set(player.pos.x, player.pos.y + 0.95, player.pos.z).sub(this.source);
+    const sightDistance = this.aim.length();
+    if (sightDistance > 0.001 && this.hasBlock(this.source, this.aim.multiplyScalar(1 / sightDistance), sightDistance)) return;
+    if (mob.kind === 'skeleton') {
+      if (distance >= 6 && distance <= 10 && sightDistance <= 12) {
+        this.throwBone(this.source, this.aim, false);
+        mob.attackAt = this.time + 1.9;
+      }
+      return;
+    }
+    const reach = 0.7 + species.radius * mob.scale;
+    if (distance <= reach && Math.abs(player.pos.y - mob.pos.y) <= 1.05) {
+      this.hurtPlayer(species.damage, mob.pos.x, mob.pos.z);
+      mob.attackAt = this.time + 1.15;
+    }
   }
 
   clear(): void {
@@ -180,6 +298,10 @@ export class Bestiary {
   }
 
   private step(dt: number): void {
+    if (this.replica) {
+      this.replicaStep(dt);
+      return;
+    }
     this.time += dt;
     const { difficulty, mode } = this.ctx.settings;
     const limit = LIMIT[difficulty];
@@ -204,7 +326,7 @@ export class Bestiary {
 
     for (let i = this.monsters.length - 1; i >= 0; i--) {
       const mob = this.monsters[i];
-      if (mob.pos.distanceToSquared(this.ctx.player.pos) > 48 ** 2) {
+      if (mob.pos.distanceToSquared(nearestPlayer(this.ctx, mob.pos)) > 48 ** 2) {
         this.removeMonster(i);
         continue;
       }
@@ -258,7 +380,10 @@ export class Bestiary {
   }
 
   private spawnKind(kind: MonsterKind, night: boolean): boolean {
-    const { world, player, places } = this.ctx;
+    const { world, places } = this.ctx;
+    // Cada intento elige a un jugador al azar: también aparecen monstruos cerca de los invitados.
+    const players = allPlayers(this.ctx);
+    const player = { pos: players[Math.floor(Math.random() * players.length)] };
     const species = SPECIES[kind];
     const centres: THREE.Vector3[] = [];
     if (kind === 'ghost' || kind === 'skeleton') {
@@ -288,6 +413,7 @@ export class Bestiary {
         this.candidate.set(x + 0.5, y, z + 0.5);
         const distance = this.candidate.distanceToSquared(player.pos);
         if (distance < 16 ** 2 || distance > 32 ** 2) continue;
+        if (players.some((other) => this.candidate.distanceToSquared(other) < 16 ** 2)) continue;
         if (this.monsters.some((mob) => mob.pos.distanceToSquared(this.candidate) < 1.8 ** 2)) continue;
 
         const ground = world.get(x, y - 1, z);
@@ -374,6 +500,7 @@ export class Bestiary {
 
     const hp = small ? 1 : species.hp;
     const mob: Monster = {
+      id: this.nextId++, target: position.clone(), rot: 0,
       kind, small, nocturnal, pos: position.clone(), root, model, bar, fill, scale,
       hp, maxHp: hp, vx: 0, vy: 0, vz: 0, sandLevel: Math.floor(position.y) - 1,
       phase: Math.random() * Math.PI * 2, attackAt: this.time + 0.6, hopAt: this.time,
@@ -384,7 +511,9 @@ export class Bestiary {
   }
 
   private chooseAction(mob: Monster, speedFactor: number, canAttack: boolean): void {
-    const { player } = this.ctx;
+    // Persigue al jugador más cercano. Solo hace daño al de este móvil: los demás lo calculan en el suyo.
+    const player = { pos: nearestPlayer(this.ctx, mob.pos) };
+    const own = player.pos === this.ctx.player.pos;
     const species = SPECIES[mob.kind];
     const dx = player.pos.x - mob.pos.x;
     const dz = player.pos.z - mob.pos.z;
@@ -411,7 +540,7 @@ export class Bestiary {
         mob.vx = dx / distance * speed * walk;
         mob.vz = dz / distance * speed * walk;
       }
-      if (distance >= 6 && distance <= 10 && sightDistance <= 12 && this.time >= mob.attackAt) {
+      if (own && distance >= 6 && distance <= 10 && sightDistance <= 12 && this.time >= mob.attackAt) {
         this.throwBone(this.source, this.aim, mob.nocturnal);
         mob.attackAt = this.time + 1.9;
       }
@@ -425,11 +554,11 @@ export class Bestiary {
     }
     if (mob.kind === 'ghost') {
       mob.vy = THREE.MathUtils.clamp((player.pos.y + 0.15 - mob.pos.y) * 2, -speed, speed);
-    } else if (mob.kind === 'zombie' && distance < 10) {
+    } else if (mob.kind === 'zombie' && distance < 10 && own) {
       this.grunt();
     }
 
-    if (visible && distance <= reach && Math.abs(player.pos.y - mob.pos.y) <= 1.05 &&
+    if (own && visible && distance <= reach && Math.abs(player.pos.y - mob.pos.y) <= 1.05 &&
       this.time >= mob.attackAt) {
       this.hurtPlayer(species.damage, mob.pos.x, mob.pos.z);
       mob.attackAt = this.time + 1.15;
@@ -602,8 +731,7 @@ export class Bestiary {
     this.push.multiplyScalar(Math.exp(-9 * dt));
   }
 
-  private defeat(mob: Monster): void {
-    const { inventory } = this.ctx;
+  private defeat(mob: Monster): Prize {
     const species = SPECIES[mob.kind];
     this.removeMonster(this.monsters.indexOf(mob));
     if (mob.kind === 'slime' && !mob.small) {
@@ -626,15 +754,12 @@ export class Bestiary {
     }
 
     const coins = mob.small ? 1 : species.coins;
-    inventory.add('coins', coins);
     const loot = species.loot;
     const reward = coins === 1 ? '1 moneda' : `${coins} monedas`;
     if (loot && Math.random() < 0.35) {
-      inventory.add(loot[0]);
-      this.ctx.say(`${species.name}. Ganaste ${reward} y ${loot[1]}`);
-    } else {
-      this.ctx.say(`${species.name}. Ganaste ${reward}`);
+      return { items: [['coins', coins], [loot[0], 1]], text: `${species.name}. Ganaste ${reward} y ${loot[1]}` };
     }
+    return { items: [['coins', coins]], text: `${species.name}. Ganaste ${reward}` };
   }
 
   private removeMonster(index: number): void {

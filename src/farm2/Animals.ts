@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
 import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
+import { lerpAngle, type SyncEntity } from '../mobs/MobSupport';
 
 export type AnimalKind = 'chicken' | 'cow';
 export type FarmProduct = 'egg' | 'milk';
@@ -13,6 +14,7 @@ interface CorralOrigin {
 }
 
 interface AnimalEntity {
+  id: number;
   kind: AnimalKind;
   mesh: THREE.Group;
   fedMark: THREE.Mesh;
@@ -128,16 +130,28 @@ export class Animals {
   private readonly feedBtn: HTMLButtonElement;
   private nearbyUnfed: AnimalEntity | null = null;
   private elapsed = 0;
+  private nextId = 1;
+  // Invitado en partida de otro: los animales los mueve el anfitrión. Dar de comer y comprar se le piden a él.
+  readonly replica: boolean;
+  onRemoteFeed: ((id: number) => void) | null = null;
+  onRemoteBuy: ((kind: AnimalKind) => void) | null = null;
 
-  constructor(private readonly ctx: GameContext) {
+  // replicaOrigin: el invitado recibe el sitio del corral del anfitrión (ya está construido en su mundo).
+  constructor(private readonly ctx: GameContext, replicaOrigin?: unknown) {
     ctx.scene.add(this.group);
-    this.origin = this.findCorralOrigin();
-    this.buildCorral();
+    this.replica = replicaOrigin !== undefined;
+    const origin = replicaOrigin as Partial<CorralOrigin> | null | undefined;
+    this.origin = origin && Number.isInteger(origin.x) && Number.isInteger(origin.y) && Number.isInteger(origin.z)
+      ? { x: origin.x!, y: origin.y!, z: origin.z! }
+      : this.findCorralOrigin();
+    if (!this.replica) this.buildCorral();
     this.registerPlace();
 
-    this.addAnimal('chicken');
-    this.addAnimal('chicken');
-    this.addAnimal('cow');
+    if (!this.replica) {
+      this.addAnimal('chicken');
+      this.addAnimal('chicken');
+      this.addAnimal('cow');
+    }
 
     this.feedBtn = this.buildFeedButton();
     ctx.hud.appendChild(this.feedBtn);
@@ -153,6 +167,7 @@ export class Animals {
 
     const target = this.randomSpot();
     this.animals.push({
+      id: this.nextId++,
       kind,
       mesh: visual.mesh,
       fedMark: visual.fedMark,
@@ -184,11 +199,75 @@ export class Animals {
     }
   }
 
+  // Anfitrión: animales para mandar a los demás (state 1 si ha comido).
+  syncList(): SyncEntity[] {
+    return this.animals.map((a) => ({
+      id: a.id, kind: a.kind === 'chicken' ? 0 : 1, x: a.x, y: this.origin.y, z: a.z, rot: a.yaw, state: a.fed ? 1 : 0,
+    }));
+  }
+
+  // Invitado: crea, mueve o quita copias según lo que manda el anfitrión.
+  applySync(list: readonly SyncEntity[]): void {
+    const seen = new Set<number>();
+    for (const entry of list) {
+      const kind: AnimalKind = entry.kind === 1 ? 'cow' : 'chicken';
+      seen.add(entry.id);
+      let animal = this.animals.find((a) => a.id === entry.id);
+      if (!animal || animal.kind !== kind) {
+        if (animal) this.removeAnimal(animal);
+        this.addAnimal(kind, entry.x, entry.z);
+        animal = this.animals[this.animals.length - 1];
+        animal.id = entry.id;
+        animal.mesh.position.x = entry.x;
+        animal.mesh.position.z = entry.z;
+        animal.mesh.rotation.y = entry.rot;
+      }
+      animal.targetX = entry.x;
+      animal.targetZ = entry.z;
+      animal.yaw = entry.rot;
+      animal.fed = entry.state === 1;
+      animal.fedMark.visible = animal.fed;
+    }
+    for (const animal of this.animals.slice()) if (!seen.has(animal.id)) this.removeAnimal(animal);
+  }
+
+  // Anfitrión: otro jugador da de comer a un animal (el trigo ya lo ha gastado él).
+  feedById(id: number): void {
+    const animal = this.animals.find((a) => a.id === id);
+    if (!animal || animal.fed) return;
+    animal.fed = true;
+    animal.fedMark.visible = true;
+  }
+
+  private removeAnimal(animal: AnimalEntity): void {
+    this.group.remove(animal.mesh);
+    this.animals.splice(this.animals.indexOf(animal), 1);
+    if (this.nearbyUnfed === animal) this.nearbyUnfed = null;
+  }
+
+  private updateReplica(animal: AnimalEntity, dt: number): void {
+    const weight = 1 - Math.exp(-10 * dt);
+    const dx = animal.targetX - animal.x;
+    const dz = animal.targetZ - animal.z;
+    const moving = Math.hypot(dx, dz) > 0.02;
+    animal.x += dx * weight;
+    animal.z += dz * weight;
+    if (moving) animal.walkPhase += dt * (animal.kind === 'chicken' ? 10 : 6);
+    const bob = moving ? Math.abs(Math.sin(animal.walkPhase)) * 0.06 : 0;
+    animal.mesh.position.set(animal.x, this.origin.y + bob, animal.z);
+    animal.mesh.rotation.y = lerpAngle(animal.mesh.rotation.y, animal.yaw, weight);
+    if (animal.fedMark.visible) animal.fedMark.rotation.y = this.elapsed * 2;
+  }
+
   update(dt: number): void {
     this.elapsed += dt;
     const playerPos = this.ctx.player.pos;
 
     for (const animal of this.animals) {
+      if (this.replica) {
+        this.updateReplica(animal, dt);
+        continue;
+      }
       const speed = animal.kind === 'chicken' ? 1.5 : 1.0;
       if (animal.waitTimer > 0) {
         animal.waitTimer -= dt;
@@ -381,11 +460,13 @@ export class Animals {
     if (inv.creative) return;
 
     while (inv.count('chicken') > 0 && inv.remove('chicken', 1)) {
-      this.addAnimal('chicken');
+      if (this.replica) this.onRemoteBuy?.('chicken');
+      else this.addAnimal('chicken');
       this.ctx.say('¡Nueva gallina en el corral!');
     }
     while (inv.count('cow') > 0 && inv.remove('cow', 1)) {
-      this.addAnimal('cow');
+      if (this.replica) this.onRemoteBuy?.('cow');
+      else this.addAnimal('cow');
       this.ctx.say('¡Nueva vaca en el corral!');
     }
   }
@@ -458,6 +539,7 @@ export class Animals {
 
     target.fed = true;
     target.fedMark.visible = true;
+    if (this.replica) this.onRemoteFeed?.(target.id);
     this.ctx.say('¡Qué rico! Mañana dará el doble');
     this.updateFeedButton();
   }

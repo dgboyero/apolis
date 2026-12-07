@@ -53,6 +53,15 @@ export class RemotePlayers {
     }
   }
 
+  // Dónde está cada jugador remoto (último dato recibido).
+  positionOf(id: string): THREE.Vector3 | null {
+    return this.avatars.get(id)?.target ?? null;
+  }
+
+  positions(): THREE.Vector3[] {
+    return Array.from(this.avatars.values(), (avatar) => avatar.target);
+  }
+
   remove(id: string): void {
     const avatar = this.avatars.get(id);
     if (!avatar) return;

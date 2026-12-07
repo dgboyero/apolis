@@ -131,3 +131,53 @@ export function visibleHitDistance(
   const point = raycaster.ray.intersectBox(bounds, new THREE.Vector3());
   return point && origin.distanceTo(point) <= limit ? null : nearest;
 }
+
+// Multijugador: el anfitrión mueve los monstruos y animales de todos. Aquí se apunta dónde están
+// los demás jugadores para que los monstruos los persigan y aparezcan también cerca de ellos.
+const otherPlayers = new WeakMap<GameContext, () => readonly THREE.Vector3[]>();
+
+export function setOtherPlayers(ctx: GameContext, list: () => readonly THREE.Vector3[]): void {
+  otherPlayers.set(ctx, list);
+}
+
+// Todos los jugadores de la partida: el propio primero.
+export function allPlayers(ctx: GameContext): readonly THREE.Vector3[] {
+  const others = otherPlayers.get(ctx)?.() ?? [];
+  return others.length ? [ctx.player.pos, ...others] : [ctx.player.pos];
+}
+
+export function nearestPlayer(ctx: GameContext, position: THREE.Vector3): THREE.Vector3 {
+  let best = ctx.player.pos;
+  let bestDistance = best.distanceToSquared(position);
+  for (const other of otherPlayers.get(ctx)?.() ?? []) {
+    const distance = other.distanceToSquared(position);
+    if (distance < bestDistance) {
+      best = other;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+// Lo que gana un jugador al vencer a un monstruo: se da en su propio móvil.
+export interface Prize {
+  items: Array<[item: string, count: number]>;
+  text?: string;
+}
+
+// Copia de un monstruo o animal que mueve el anfitrión: el invitado solo lo dibuja.
+export interface SyncEntity {
+  id: number;
+  kind: number;
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  state: number;
+}
+
+// Acerca suavemente una copia al último dato recibido.
+export function lerpAngle(from: number, to: number, weight: number): number {
+  const delta = to - from;
+  return from + Math.atan2(Math.sin(delta), Math.cos(delta)) * weight;
+}
