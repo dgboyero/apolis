@@ -51,6 +51,8 @@ export class EntitySync {
   private readonly pending: GameMessage[] = [];
   // Mensajes de la búsqueda del tesoro compartida: los atiende main.ts (el modo se carga aparte).
   onHunt: ((message: GameMessage, from: string) => void) | null = null;
+  // Mascota y ropa de los demás (src/fun/).
+  onFun: ((message: GameMessage, from: string) => void) | null = null;
 
   constructor(private readonly net: Net, private readonly players: RemotePlayers) {
     net.onGame = (message, from) => this.receive(message, from);
@@ -129,6 +131,10 @@ export class EntitySync {
   private receive(message: GameMessage, from: string): void {
     if (message.t === 'hunt') {
       this.onHunt?.(message, from);
+      return;
+    }
+    if (message.t === 'fun') {
+      this.onFun?.(message, from);
       return;
     }
     const parts = this.parts;

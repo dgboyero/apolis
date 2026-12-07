@@ -35,9 +35,9 @@ const PEER_OPTIONS = {
   },
 };
 // Mensajes de juego (monstruos, animales, cofres, hora) que reparte EntitySync.
-const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy', 'pick', 'hunt']);
+const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy', 'pick', 'hunt', 'fun']);
 // Estos se pueden perder sin problema: el siguiente los sustituye.
-const DROPPABLE = new Set(['pos', 'mobs', 'time']);
+const DROPPABLE = new Set(['pos', 'mobs', 'time', 'fun']);
 const TEXT_NOT_FOUND = 'No encontramos esa partida. Mira bien las cuatro letras';
 export const TEXT_PRIVATE = 'Esta partida es privada. Pídele a papá que te dé permiso';
 const TEXT_RETRY = 'Se cortó la conexión. Probando otra vez…';

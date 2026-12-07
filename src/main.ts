@@ -54,6 +54,7 @@ import { MapView } from './ui/MapView';
 import { Granja, minesPickaxe } from './granja/Granja';
 import { Learning } from './learn/Learning';
 import { mountKidUi } from './ui/KidUi';
+import { Fun } from './fun/Fun';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
@@ -115,7 +116,10 @@ dayNight.onNewDay(() => {
 });
 const REACH = 6;
 // Reacciones de David y Juncal a lo que haces: un solo punto de entrada (tienda, mochila y caja avisan con un evento).
-const family = (kind: FamilyEventKind) => game?.family.onEvent(kind);
+const family = (kind: FamilyEventKind) => {
+  game?.family.onEvent(kind);
+  fun.event(kind);
+};
 addEventListener('apolis-family', (e) => family((e as CustomEvent<FamilyEventKind>).detail));
 const RARE_ORES = new Set<Block>([Block.GoldOre, Block.LapisOre, Block.RedOre]);
 // Regalo del día al entrar (después del tutorial si es la primera partida).
@@ -295,6 +299,9 @@ const net = new Net(
   (message) => (netStatus.textContent = message),
 );
 const entitySync = new EntitySync(net, remotePlayers);
+// Diversión (src/fun/): mascota, estrellas, carreras de dragón, ropa, muebles y álbum.
+const fun = new Fun(ctx, { net, remotePlayers, sfxVolume: () => (audio.getMode() === 'mute' ? 0 : audio.getSfxVolume()) });
+entitySync.onFun = (message, from) => fun.receive(message, from);
 // El anfitrión monta su partida antes de mandar el mundo: así el amigo recibe aldea y estructuras
 // aunque se una antes de que el anfitrión pulse Entrar.
 net.beforeSend = () => {
@@ -384,6 +391,7 @@ async function startFight(opts: FightOpts): Promise<void> {
     const result = level === 4 || Math.random() < 0.5
       ? await energyFight.start({ ...base, enemyLevel: level })
       : await fightMode.start({ ...base, enemyLevel: level });
+    fun.event(`fight:${result}:${opts.enemyName}`);
     if (result === 'win') {
       opts.onWin();
       family('fightWin');
@@ -563,7 +571,7 @@ function updateMood(dt: number): void {
 // Retos de mates (src/learn/) y ayudas para niños (src/ui/KidUi.ts).
 const learning = new Learning(ctx, { game: () => game, active: () => playing && !fighting && !inChapter && !tutorial?.active, sound: (s) => audio.play(s) });
 mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest });
-const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen);
+const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
 input.onSelect = (i) => {
@@ -575,7 +583,11 @@ input.onBreak = () => {
   const origin = player.eye();
   const dir = player.lookDir();
   const power = inventory.count('sword') > 0 ? 2 : 1;
-  if (g.monsters.hitAt(origin, dir) || g.dragon.hitAt(origin, dir) || g.bestiary.hitAt(origin, dir, power)) return;
+  const coinsBefore = inventory.count('coins');
+  if (g.monsters.hitAt(origin, dir) || g.dragon.hitAt(origin, dir) || g.bestiary.hitAt(origin, dir, power)) {
+    if (inventory.count('coins') > coinsBefore) fun.event('monster');
+    return;
+  }
   const hit = world.raycast(origin, dir, REACH);
   if (!hit) return;
   const b = world.get(...hit.hit);
@@ -586,6 +598,7 @@ input.onBreak = () => {
       inventory.add(harvest.item, harvest.count);
       inventory.add(harvest.seed, 1);
       g.family.onHarvest();
+      fun.event('harvest');
     }
     return;
   }
@@ -730,6 +743,7 @@ const lobby = new Lobby(startEl, net, async () => {
   if (!isGuest) void startTreasureHunt(true).catch(() => {});
   if (localStorage.getItem('apolis.buildChallenge')) void startBuildChallenges(false).catch(() => {});
   dailyReward.arm();
+  fun.start();
 });
 // Selector de modo y dificultad dentro de la pantalla de inicio, debajo del nombre.
 mountSettings(startEl.querySelector('[data-choices]') ?? startEl, settings);
@@ -811,6 +825,7 @@ function frame(): void {
     g.granja.update(dt, still || !!ctx.mount?.active);
     g.chapters.update(dt, !panelOpen() && !isCapturing(ctx));
     modeTickers.forEach((tick) => tick(dt));
+    fun.update(dt);
     checkFightTarget(dt);
     updateMood(dt);
     g.family.pauseTips = !!tutorial?.active;
@@ -847,7 +862,7 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges,
+  Object.assign(window, { __apolis: { startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun,
     map: () => mapView,
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }
