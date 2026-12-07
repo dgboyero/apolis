@@ -218,6 +218,8 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     buildSeasonal(ctx, gameSeed);
     chapters = new Chapters(ctx, (choice) => void playChapter(choice));
     chapters.build();
+    // Diversión: estrellas escondidas con sus pruebas (también son base del mundo) y muebles.
+    fun.attachWorld(gameSeed, guest, guest ? (meta as { fun?: unknown } | null)?.fun : extras.fun);
   } finally {
     world.endBaseline();
   }
@@ -305,7 +307,7 @@ const net: Net = new Net(
 );
 const entitySync = new EntitySync(net, remotePlayers);
 // Diversión (src/fun/): mascota, estrellas, carreras de dragón, ropa, muebles y álbum.
-const fun = new Fun(ctx, { net, remotePlayers, sfxVolume: () => (audio.getMode() === 'mute' ? 0 : audio.getSfxVolume()) });
+const fun = new Fun(ctx, { net, remotePlayers, sfxVolume: () => (audio.getMode() === 'mute' ? 0 : audio.getSfxVolume()), canPlay: (): boolean => !blocked() });
 entitySync.onFun = (message, from) => fun.receive(message, from);
 // El anfitrión monta su partida antes de mandar el mundo: así el amigo recibe aldea y estructuras
 // aunque se una antes de que el anfitrión pulse Entrar.
@@ -324,7 +326,7 @@ dimensions.onChange((_d, env) => atmosphere.set(_d, env));
 net.getMeta = () => (game ? {
   structures: game.structures, seasonal: game.seasonal?.serialize(), portals: game.chapters.serialize(),
   village: { placement: game.village.serialize().placement }, animals: game.animals.serialize().origin,
-  chests: game.crafting.chests.serialize(),
+  chests: game.crafting.chests.serialize(), fun: fun.serialize(),
 } : null);
 
 // Banderas: una por jugador, se ven y se mueven en todos los móviles de la partida.
@@ -582,6 +584,13 @@ function updateMood(dt: number): void {
 
 // Retos de mates (src/learn/) y ayudas para niños (src/ui/KidUi.ts).
 const learning = new Learning(ctx, { game: () => game, active: () => playing && !fighting && !inChapter && !tutorial?.active, sound: (s) => audio.play(s) });
+fun.mathLock = (title, onOk) => {
+  if (learning.isOpen) return true;
+  void learning.pad.run({ title, intro: 'Esta estrella tiene un candado de números. ¡Resuelve el reto para cogerla!', count: 1,
+    finish: () => { onOk(); return '¡Candado abierto!'; } });
+  return true;
+};
+mapView.extraMarkers.add(() => fun.mapMarkers());
 mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest });
 const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || dimensions.busy || dimensions.portals.isChoosing || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
@@ -688,6 +697,7 @@ const collect = (): SaveData => {
     extras.portals = g.chapters.serialize();
     extras.discovered = mapView.serialize();
     extras.granja = g.granja.serialize();
+    extras.fun = fun.serialize();
   }
   extras.flags = flags.serialize();
   return {

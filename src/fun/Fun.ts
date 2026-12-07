@@ -5,6 +5,8 @@ import { addContextButton } from '../ui/ContextActions';
 import { profile, petLevel } from './FunState';
 import { Pet, RemotePets, PET_INFO, PET_KINDS } from './Pet';
 import { injectFunStyles, funButton, setFunVolume } from './ui';
+import { Stars } from './Stars';
+import { Album } from './Album';
 
 // Pestaña del panel de diversión (botón 🎉): cada módulo pone la suya.
 export interface FunTab {
@@ -18,12 +20,17 @@ export interface FunDeps {
   net: Net;
   remotePlayers: RemotePlayers;
   sfxVolume: () => number;
+  canPlay: () => boolean; // jugando sin ventanas, lucha ni capítulo
 }
 
 // Punto de entrada de la diversión: mascota, estrellas, carreras de dragón, ropa, muebles y álbum.
 // main.ts solo crea esto, le pasa los eventos y llama a update.
 export class Fun {
   readonly pet: Pet;
+  readonly stars: Stars;
+  readonly album: Album;
+  // Candado de números (lo pone main con los retos de mates). Devuelve false si no se puede abrir ahora.
+  mathLock: ((title: string, onOk: () => void) => boolean) | null = null;
   private readonly remotePets: RemotePets;
   private readonly button: HTMLButtonElement;
   private readonly badge = document.createElement('span');
@@ -45,10 +52,18 @@ export class Fun {
   readonly incoming = new Set<(id: string, message: GameMessage) => void>();
   readonly tickers = new Set<(dt: number) => void>();
 
-  constructor(private readonly ctx: GameContext, private readonly deps: FunDeps) {
+  constructor(readonly ctx: GameContext, readonly deps: FunDeps) {
     injectFunStyles();
     setFunVolume(deps.sfxVolume);
-    this.pet = new Pet(ctx, { stars: () => [], event: (n) => this.event(n) });
+    this.stars = new Stars(ctx, {
+      isGuest: () => deps.net.isGuest,
+      myName: () => deps.net.myName || 'Yo',
+      send: (m) => this.sendEvent(m),
+      event: (n) => this.event(n),
+      mathLock: (onOk) => this.mathLock?.('🔐 Estrella con candado', onOk) ?? false,
+      canPlay: () => !this.isOpen && deps.canPlay(),
+    }, (b) => addContextButton(ctx.hud, b));
+    this.pet = new Pet(ctx, { stars: () => this.stars.remaining(), event: (n) => this.event(n) });
     this.remotePets = new RemotePets(ctx.scene);
 
     this.button = funButton('🎉', 'fun-btn', () => this.open());
@@ -59,7 +74,10 @@ export class Fun {
     this.badge.hidden = true;
     this.dot.className = 'fun-dot';
     this.dot.textContent = '!';
-    this.button.append(this.badge, this.dot);
+    const cap = document.createElement('span');
+    cap.className = 'fun-cap';
+    cap.textContent = 'Diversión';
+    this.button.append(cap, this.badge, this.dot);
     this.button.hidden = true;
     ctx.hud.appendChild(this.button);
 
@@ -81,6 +99,9 @@ export class Fun {
     addContextButton(ctx.hud, this.feedBtn);
 
     this.addTab({ id: 'pet', icon: '🐾', label: 'Mascota', render: (b) => this.renderPet(b) });
+    this.addTab({ id: 'stars', icon: '⭐', label: 'Estrellas', render: (b) => this.stars.render(b) });
+    this.listeners.add((n) => { if (n === 'star') this.refreshBadge(); });
+    this.album = new Album(this);
     this.refreshBadge();
   }
 
@@ -107,7 +128,39 @@ export class Fun {
     this.badge.hidden = !text;
   }
 
+  // Datos de este mundo (estrellas, muebles): los llama main al montar la partida.
+  attachWorld(seed: number, guest: boolean, data: unknown): void {
+    const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+    this.stars.load(seed, guest, d.stars);
+    this.worldHooks.forEach((fn) => fn(d, guest));
+    this.refreshBadge();
+  }
+
+  // Lo que se guarda con el mundo (solo partida propia) y lo que recibe el invitado.
+  serialize(): Record<string, unknown> {
+    const out: Record<string, unknown> = { stars: this.stars.serialize() };
+    this.worldSavers.forEach((fn) => fn(out));
+    return out;
+  }
+
+  readonly worldHooks = new Set<(data: Record<string, unknown>, guest: boolean) => void>();
+  readonly worldSavers = new Set<(out: Record<string, unknown>) => void>();
+
+  // Marcadores del mapa: estrellas ya encontradas.
+  mapMarkers(): Array<{ x: number; z: number; icon: string; label: string; color: string }> {
+    return this.stars.foundSpots().map((s) => ({ x: s.x + 0.5, z: s.z + 0.5, icon: '⭐', label: '', color: '#ffd23f' }));
+  }
+
+  // Evento fiable a los demás jugadores (estrella cogida, mueble puesto).
+  sendEvent(message: Record<string, unknown>): void {
+    const net = this.deps.net;
+    if (!net.isGuest && !net.isHost) return;
+    net.sendGame(message as GameMessage);
+  }
+
   refreshBadge(): void {
+    const n = this.stars.foundCount;
+    this.setBadge(n ? `⭐${n}` : '');
     this.dot.hidden = !!profile.pet;
     this.button.classList.toggle('pulse', !profile.pet);
   }
@@ -116,11 +169,13 @@ export class Fun {
     if (tab) this.current = tab;
     if (document.pointerLockElement) document.exitPointerLock();
     this.panel.hidden = false;
+    document.body.classList.add('fun-open');
     this.render();
   }
 
   close(): void {
     this.panel.hidden = true;
+    document.body.classList.remove('fun-open');
   }
 
   render(): void {
@@ -208,6 +263,7 @@ export class Fun {
   update(dt: number): void {
     if (!this.started) return;
     this.pet.update(dt);
+    this.stars.update(dt);
     this.remotePets.update(dt);
     this.tickers.forEach((t) => t(dt));
     if ((this.interactTimer -= dt) <= 0) {
@@ -236,6 +292,7 @@ export class Fun {
     }
     const owner = this.deps.remotePlayers.nameOf(id) ?? 'tu amigo';
     if ('p' in message) this.remotePets.receive(id, message.p, owner);
+    if (message.t === 'funx' && 'star' in message) this.stars.receive(message);
     this.incoming.forEach((fn) => fn(id, message));
   }
 }

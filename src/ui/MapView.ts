@@ -53,6 +53,7 @@ function placeInfo(key: string): [string, string] {
     farm_corral: ['🐄', 'Granja'],
     shipping_bin: ['📦', 'Caja de venta'],
     secret: ['❓', 'Sitio secreto'],
+    starter_cave: ['⛏️', 'Cueva'],
   };
   return names[key] ?? ['📍', key];
 }
@@ -316,10 +317,14 @@ export class MapView {
     return this.discovered.has(key);
   }
 
+  // Marcadores que añaden otros módulos (estrellas encontradas).
+  readonly extraMarkers = new Set<() => Marker[]>();
+
   // Marcadores actuales (también sirven para las pruebas).
   markers(): Marker[] {
     const { ctx, flags, remotePlayers } = this.deps;
     const list: Marker[] = [];
+    this.extraMarkers.forEach((fn) => list.push(...fn()));
     // Los portales están en fila y muy juntos: un solo marcador en el del medio.
     const portals = this.deps.portals();
     const mid = portals[Math.floor(portals.length / 2)];
@@ -502,6 +507,7 @@ export class MapView {
     // Nombres: primero el tuyo y luego del más importante al menos. Si uno pisa a otro, se prueba encima y si no, se omite.
     const taken: Array<[number, number, number, number]> = [];
     const place = (text: string, x: number, y: number, up: number, fill: string, px: number): void => {
+      if (!text) return;
       c.font = `bold ${px}px system-ui, sans-serif`;
       const w2 = c.measureText(text).width / 2 + 2, h2 = px * 0.6;
       for (const cy of [y, up]) {

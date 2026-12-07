@@ -38,6 +38,16 @@ export function injectFunStyles(): void {
     .fun-card small{opacity:.8;font-size:13px}
     .fun-go{min-height:56px;min-width:120px;border-radius:14px;border:0;background:#2e9d5b;color:#fff;font:800 18px system-ui;padding:0 16px}
     .fun-go:disabled{background:#555;color:#aaa}
+    .fun-card.mini{flex:0 1 96px;padding:6px;gap:2px}
+    .fun-card.mini .big{font-size:30px}
+    .fun-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1}
+    .fun-btn .fun-cap{font:700 11px system-ui;margin-top:2px}
+    .fun-ctx.lock{background:#7b5cff}
+    body.fun-open #touch{display:none!important}
+    .fun-sub{margin:10px 0 6px;font:800 17px system-ui;color:#ffd23f}
+    .fun-card.sticker{flex:0 1 120px}
+    .fun-card.sticker.off .big{filter:grayscale(1) brightness(.55)}
+    .fun-card.sticker.off b{opacity:.6}
     .fun-go.alt{background:#3d5afe}
     .fun-bar{height:14px;border-radius:7px;background:rgba(255,255,255,.15);overflow:hidden;width:100%}
     .fun-bar i{display:block;height:100%;background:linear-gradient(90deg,#ffd23f,#ff8c42)}

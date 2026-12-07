@@ -39,7 +39,7 @@ const PEER_OPTIONS = {
   },
 };
 // Mensajes de juego (monstruos, animales, cofres, hora) que reparte EntitySync.
-const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy', 'pick', 'hunt', 'fun']);
+const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy', 'pick', 'hunt', 'fun', 'funx']);
 // Estos se pueden perder sin problema: el siguiente los sustituye.
 const DROPPABLE = new Set(['pos', 'mobs', 'time', 'fun']);
 const TEXT_NOT_FOUND = 'No encontramos esa partida. Mira bien las cuatro letras';

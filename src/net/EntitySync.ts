@@ -133,7 +133,7 @@ export class EntitySync {
       this.onHunt?.(message, from);
       return;
     }
-    if (message.t === 'fun') {
+    if (message.t === 'fun' || message.t === 'funx') {
       this.onFun?.(message, from);
       return;
     }
