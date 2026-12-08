@@ -108,6 +108,13 @@ export class Bestiary {
   private nextId = 1;
   // Invitado en partida de otro: el anfitrión mueve los monstruos y aquí solo se dibujan.
   replica = false;
+
+  // Relevo sin recargar: el invitado pasa a anfitrión. Las copias se quitan y los bichos salen solos.
+  promote(): void {
+    this.clear();
+    this.replica = false;
+    this.onRemoteHit = null;
+  }
   onRemoteHit: ((id: number, power: number) => void) | null = null;
 
   constructor(private readonly ctx: GameContext) {

@@ -213,6 +213,9 @@ export class FamilySession implements FamilyApi {
   private timers: number[] = [];
   private rejoining = false;
   private resetSeen: unknown = undefined;
+  // Anfitrión por relevo sin recargar: su partida se montó como invitado, así que al guardar se parte de
+  // lo de la nube y se pone encima lo de la memoria (bloques, cofres, banderas y hora), como hace un invitado.
+  private promoted = false;
 
   constructor(private readonly online: Online, private readonly deps: FamiliaDeps, private readonly ui: StartUi,
     private readonly onPrefs: (p: Prefs) => void) {
@@ -383,7 +386,9 @@ export class FamilySession implements FamilyApi {
         continue;
       }
       if (playing) {
-        // Ya jugando como invitado: se guarda lo que hay en memoria y se recarga como anfitrión.
+        // Ya jugando como invitado: pasa a anfitrión sin recargar (ya tiene el mundo en memoria).
+        // Si no se puede, se guarda lo que hay en memoria y se recarga como anfitrión.
+        if (await this.promote(free)) return 'host';
         await this.becomeHost();
         return null;
       }
@@ -539,14 +544,14 @@ export class FamilySession implements FamilyApi {
 
   // Partida actual como la guarda el anfitrión (sin inventario: cada uno tiene el suyo).
   private async snapshot(): Promise<SaveData | null> {
-    if (this.role === 'host') {
+    if (this.role === 'host' && !this.promoted) {
       const s = this.deps.collect();
       s.extras = { ...s.extras };
       delete s.extras.inventory;
       return s;
     }
-    if (this.role !== 'guest') return null;
-    // Invitado: lo del anfitrión en la nube con los bloques, cofres, banderas y hora que tiene en memoria.
+    if (this.role !== 'guest' && this.role !== 'host') return null;
+    // Invitado (o anfitrión por relevo sin recargar): lo del anfitrión en la nube con los bloques, cofres, banderas y hora que tiene en memoria.
     const cur = await this.cloud.loadWorld();
     if (!cur) return null;
     const s = await decodeSave(cur.bytes);
@@ -626,7 +631,33 @@ export class FamilySession implements FamilyApi {
     }
   }
 
-  // Relevo: este móvil pasa a guardar el mundo. Sube lo que tiene en memoria y recarga.
+  // Relevo sin recargar (v0.9.2): el invitado abre la sala con la partida que tiene montada, manda el estado,
+  // mueve los monstruos y guarda en la nube. De 11 a 13 s con recarga a unos 5 s.
+  private async promote(free: number): Promise<boolean> {
+    if (this.leaving) return false;
+    await set(ref(this.db, 'family/handover'), { uid: this.uid, t: Date.now() }).catch(() => {});
+    if (!this.deps.promote()) return false;
+    this.promoted = true;
+    this.role = 'host';
+    try {
+      await this.deps.net.hostRoom(ROOMS[free], this.nick(), this.factory);
+    } catch (error) {
+      console.warn('Familia: abrir sala en el relevo', error);
+      return false;
+    }
+    this.room = ROOMS[free];
+    this.hostUid = this.uid;
+    this.lostHost = null;
+    void remove(ref(this.db, 'family/handover')).catch(() => {});
+    this.watchMyRoom();
+    this.deps.say('🏡 Ahora tu móvil guarda el mundo de la familia');
+    // Lo de la memoria sube ya a la nube (el anfitrión anterior pudo no guardar lo último).
+    this.lastWorldHash = -1;
+    window.setTimeout(() => void this.saveWorld(true), 1500);
+    return true;
+  }
+
+  // Relevo con recarga (respaldo si no se puede sin recargar): sube lo que tiene en memoria y recarga.
   private async becomeHost(): Promise<void> {
     if (this.leaving) return;
     this.leaving = true;

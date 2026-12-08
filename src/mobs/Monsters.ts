@@ -59,6 +59,14 @@ export class Monsters {
   replica = false;
   onRemoteHit: ((id: number, power: number) => void) | null = null;
 
+  // Relevo sin recargar: el invitado pasa a anfitrión. Las copias se quitan y los monstruos salen solos.
+  promote(): void {
+    for (const monster of this.monsters) monster.model.removeFromParent();
+    this.monsters.length = 0;
+    this.replica = false;
+    this.onRemoteHit = null;
+  }
+
   constructor(private readonly ctx: GameContext) {
     this.dustMesh.count = 0;
     this.dustMesh.frustumCulled = false;

@@ -86,6 +86,17 @@ export class EntitySync {
     if (guest) this.net.sendGame({ t: 'hunt', a: 'sync' });
   }
 
+  // Relevo sin recargar: este móvil era invitado y pasa a anfitrión con la partida que ya tiene montada.
+  // Monstruos y bichos dejan de ser copias. Los animales siguen como copias hasta la próxima carga
+  // (el corral y sus datos son los del anfitrión de la nube).
+  promote(): void {
+    const parts = this.parts;
+    if (!parts || !this.guest) return;
+    parts.monsters.promote();
+    parts.bestiary.promote();
+    this.attach(parts, false);
+  }
+
   update(dt: number): void {
     const parts = this.parts;
     if (!parts || this.guest || !this.net.isHost) return;

@@ -28,6 +28,8 @@ export interface FamiliaDeps {
   // Carga esta partida como la propia antes de entrar (sustituye a la del móvil mientras dura la sesión).
   useSave(save: SaveData): Promise<void>;
   playing(): boolean;
+  // Relevo sin recargar: el invitado pasa a anfitrión con la partida ya montada. false si no se puede.
+  promote(): boolean;
   spawn(): void;
   say(text: string): void;
   saveGame: SaveGame;

@@ -899,6 +899,15 @@ const familia = mountFamilia({
     savedGame = Promise.resolve(s);
   },
   saveGame, localSlot: SAVE_SLOT, audio, input, renderer, chooseGrade: () => void learning.pad.chooseGrade(),
+  promote: () => {
+    if (!playing || !game || !isGuest) return false;
+    isGuest = false;
+    entitySync.promote();
+    // Copia en el móvil como la de cualquier anfitrión de la familia.
+    stopAuto();
+    stopAuto = saveGame.startAutoSave('familia', collect);
+    return true;
+  },
 });
 
 addEventListener('resize', () => {
