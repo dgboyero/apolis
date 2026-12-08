@@ -66,7 +66,7 @@ import { mountFamilia } from './familia';
 import { Fun } from './fun/Fun';
 import { Festivals } from './festivals/Festivals';
 import { chapterExtras } from './chapters/Chapters';
-import { Dim, dimAt } from './world/gen/ChunkGen';
+import { dimAt } from './world/gen/ChunkGen';
 
 // Modo de prueba (navegador automático o ?debug): nunca capturar el ratón, para no atrapar el cursor del PC.
 if (navigator.webdriver || new URLSearchParams(location.search).has('debug')) {
