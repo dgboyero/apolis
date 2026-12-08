@@ -83,6 +83,8 @@ module.exports = async function retos(s, url) {
   // Hueco limpio entre el jugador y el muro (a veces queda un bloque del terreno delante).
   await s.ev(([x0, x1, z0, y]) => { const W = window.__apolis.world; for (let x = x0; x <= x1; x++) for (let z = z0 - 3; z <= z0 + 3; z++) { W.set(x, y - 1, z, 1); for (let k = 0; k < 4; k++) W.set(x, y + k, z, 0); } }, [wx - 2, wallX + 1, base.z, GW]);
   await sleep(300);
+  // David y Juncal vienen a saludar y a veces se ponen justo delante del muro: se les manda lejos un rato.
+  await s.ev(() => { const f = window.__apolis.game().family; for (const k of ['davidPos', 'juncalPos', 'davidHome', 'juncalHome']) f[k]?.set?.(f[k].x + 60, f[k].y, f[k].z + 60); });
   const coins2 = await s.inv('coins');
   const pl = await s.center('#btn-place');
   let ok = 0;

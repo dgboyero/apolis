@@ -28,7 +28,21 @@ module.exports = async function tesoro(s, url) {
   const t = await s.ev(() => JSON.parse(localStorage.getItem('apolis.treasureHunt')));
   if (!s.ok(!!t, 'hay tesoro escondido')) return;
   // Viaje largo por teletransporte hasta 12 bloques, el último tramo andando con el joystick.
-  const ang = Math.random() * Math.PI * 2;
+  // Se elige un lado con camino llano hasta el tesoro (entre árboles o cuestas el niño también rodearía).
+  const ang = await s.ev((tt) => {
+    const W = window.__apolis.world;
+    let best = 0, bestScore = Infinity;
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      let score = 0;
+      for (let r = 1; r <= 12; r++) {
+        const h = W.surfaceHeight(Math.floor(tt.x + 0.5 + Math.cos(a) * r), Math.floor(tt.z + 0.5 + Math.sin(a) * r));
+        score += Math.abs(h - tt.y) > 1 ? 10 : Math.abs(h - tt.y);
+      }
+      if (score < bestScore) { bestScore = score; best = a; }
+    }
+    return best;
+  }, t);
   const sx = t.x + 0.5 + Math.cos(ang) * 12, sz = t.z + 0.5 + Math.sin(ang) * 12;
   const sy = await s.ev(([x, z]) => window.__apolis.world.surfaceHeight(Math.floor(x), Math.floor(z)), [sx, sz]);
   await s.tp(sx, sy + 0.1, sz);

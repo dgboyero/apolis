@@ -63,7 +63,7 @@ async function mobileSession(browser, name, port) {
   const s = { name, page, cdp, issues: [], log: [], errors: [], step: 'inicio', shot: 0, out };
   page.on('pageerror', (e) => s.errors.push(`[${s.step}] ${e.message}`));
   // Ruido del entorno de prueba (sin tarjeta de sonido, sin red hacia Firebase): no son fallos del juego.
-  page.on('console', (m) => { if (m.type() === 'error' && !/AudioContext encountered an error|Firebase: Error \(auth\/network-request-failed\)/.test(m.text())) s.errors.push(`[${s.step}] ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/AudioContext encountered an error|Firebase: Error \(auth\/network-request-failed\)|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED/.test(m.text())) s.errors.push(`[${s.step}] ${m.text()}`); });
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
 
   s.ok = (cond, what, extra = '') => {

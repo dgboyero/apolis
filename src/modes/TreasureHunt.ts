@@ -538,6 +538,8 @@ function injectStyles(): void {
     .hunt-map{position:absolute;top:112px;left:max(148px,calc(env(safe-area-inset-left) + 148px));padding:6px;border-radius:14px;
       background:#c8a96a;border:3px solid #6d4c22;box-shadow:0 4px 12px rgba(0,0,0,.4);pointer-events:none;z-index:12}
     .hunt-map[hidden]{display:none}
+    /* Con la búsqueda en marcha el aviso central («¡Pista nueva!») baja para no pisar el panel de pistas */
+    body:has(.hunt-panel:not([hidden])) #message{top:138px}
     .hunt-map canvas{display:block;width:192px;height:192px;border-radius:8px}
     .hunt-win{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:25}
     .hunt-win>div{pointer-events:auto;width:min(86vw,360px);padding:16px 20px;border-radius:22px;border:3px solid #fff;

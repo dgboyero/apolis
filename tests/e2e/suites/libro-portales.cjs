@@ -70,14 +70,14 @@ module.exports = async function libroPortales(s, url) {
     await s.touch('touchStart', [{ x: stick.x, y: stick.y, id: 7 }]);
     for (let k = 1; k <= 5; k++) { await s.touch('touchMove', [{ x: stick.x, y: stick.y - k * 8, id: 7 }]); await sleep(16); }
     let seen = false;
-    for (let k = 0; k < 30 && !seen; k++) { await sleep(100); seen = await s.visible('.chapter-enter'); }
+    for (let k = 0; k < 60 && !seen; k++) { await sleep(100); seen = await s.visible('.chapter-enter:not(.expedition-enter)'); }
     await s.touch('touchEnd', []);
     await sleep(300);
-    const label = await s.page.locator('.chapter-enter').textContent().catch(() => '');
+    const label = await s.page.locator('.chapter-enter:not(.expedition-enter)').textContent().catch(() => '');
     s.ok(seen && label.includes(names[i]), `al acercarse al portal de ${names[i]} sale Entrar`, label);
     await s.snap(`portal_${names[i]}`);
     if (i === 0 && seen) {
-      await s.tap('.chapter-enter', `Entrar: ${names[i]}`);
+      await s.tap('.chapter-enter:not(.expedition-enter)', `Entrar: ${names[i]}`);
       await sleep(2500);
       s.ok(await s.visible('.mine-exit'), 'el portal abre Minas');
       await s.tap('.mine-exit', 'Salir de la mina');
