@@ -3,13 +3,13 @@ import { createNameSprite } from './NpcModel';
 import { makeCanvas, pixelTexture } from './DavidModel';
 
 // Juncal, la madre: modelo de cubos con cara pixelada hecha en canvas, como David.
-// Pelo negro liso muy largo con raya casi en medio, ojos verdes con raya negra, sonrisa amplia,
+// Pelo negro liso muy largo con raya a su izquierda y mechón en diagonal, ojos verdes con raya negra, sonrisa amplia,
 // aros dorados, top negro sin mangas, vaqueros oscuros y cinturón rojo.
 // Geometrías, materiales y texturas se crean una sola vez y se comparten.
 
-const SKIN = '#e9bc9e';
+const SKIN = '#f0c4a4';
 const HAIR = 0x121010;
-const HAIR_HI = 0x2a2224;
+const HAIR_HI = 0x2c2e33;
 const TOP = 0x151515;
 const JEANS = 0x2b3a55;
 const SHOES = 0x111111;
@@ -17,21 +17,22 @@ const RED = 0xb3303a;
 const GOLD = 0xd4a640;
 
 // Rejilla de la cara (26 x 32). Cada letra es un color de PALETTE.
-// La raya del pelo cae un poco a su izquierda (a la derecha vista de frente).
+// La raya del pelo cae a su izquierda (a la derecha vista de frente) y un mechón largo cruza la frente en diagonal
+// hacia su derecha, como en la foto. Cejas finas arqueadas y boca algo más estrecha.
 const FACE_SMILE = [
   'hhhhhhhhhhhhhhhPhhhhhhhhhh',
   'hhhHhhhhhhhhhhhPhhhhhHhhhh',
-  'hhhhHHhhhhhhhhhPhhhhHHhhhh',
-  'hhhhhhHhhhhhhhh.hhhHhhhhhh',
-  'hhhhhhhhhhhh.....hhhhhhhhh',
-  'hhhhhhhhh.........hhhhhhhh',
-  'hhhhhhh............hhhhhhh',
+  'hhhhHhhhhhhhhhhPhhhhHHhhhh',
+  'hhhhhhhhhhhhhhh.hhhHhhhhhh',
+  'hhhhhhhhhhhHhh...hhhhhhhhh',
+  'hhhhhhhhhHhh......hhhhhhhh',
+  'hhhhhhhHHh........hhhhhhhh',
+  'hhhhhHHh...........hhhhhhh',
+  'hhhhHh.............hhhhhhh',
   'hhhhh...............hhhhhh',
-  'hhhh.................hhhhh',
   'hhhh..................hhhh',
-  'hhh....................hhh',
   'hhh...eeee......eeee...hhh',
-  'hhh..e..............e..hhh',
+  'hhh..e....e....e....e..hhh',
   'hhh....................hhh',
   'hhh.lkkkkk......kkkkkl.hhh',
   'hhh..wgLgw......wgLgw..hhh',
@@ -40,12 +41,12 @@ const FACE_SMILE = [
   'hhh....................hhh',
   'hhh..........n.........hhh',
   'hhh..cc.....nn.....cc..hhh',
-  'hhh.cc..............cc.hhh',
-  'hhh..r..............r..hhh',
-  'hhh...rRRRRRRRRRRRRr...hhh',
-  'hhh...mttttttttttttm...hhh',
-  'hhh....mttttttttttm....hhh',
-  'hhh.....rrrrrrrrrr.....hhh',
+  'hhh....................hhh',
+  'hhh....r..........r....hhh',
+  'hhh.....rRRRRRRRRr.....hhh',
+  'hhh.....mttttttttm.....hhh',
+  'hhh......mttttttm......hhh',
+  'hhh.......rrrrrr.......hhh',
   'hhhs..................shhh',
   'hhhhs................shhhh',
   'hhhhhs..............shhhhh',
@@ -56,10 +57,10 @@ const FACE_SMILE = [
 // Boca abierta al hablar (filas 22 a 26).
 const FACE_TALK_MOUTH = [
   'hhh....................hhh',
-  'hhh.....rRRRRRRRRr.....hhh',
-  'hhh....rttttttttttr....hhh',
-  'hhh....rmmmmmmmmmmr....hhh',
-  'hhh.....rrrrrrrrrr.....hhh',
+  'hhh......rRRRRRRr......hhh',
+  'hhh.....rttttttttr.....hhh',
+  'hhh.....rmmmmmmmmr.....hhh',
+  'hhh......rrrrrrrr......hhh',
 ];
 
 // Regañando: cejas fruncidas y boca pequeña y recta (filas 11, 12 y 22 a 26).
@@ -75,22 +76,22 @@ const FACE_SCOLD_MOUTH = [
 const PALETTE: Record<string, string> = {
   '.': SKIN,
   h: '#121010',
-  H: '#2a2224',
+  H: '#2e3036',
   P: '#d3a68a',
   s: '#d9a586',
-  c: '#eda196',
+  c: '#eaa796',
   e: '#1d1515',
   k: '#0c0a0a',
   l: '#0c0a0a',
   w: '#f4f0ec',
-  g: '#7d958f',
-  p: '#2b3330',
+  g: '#6e8275',
+  p: '#151918',
   L: '#ffffff',
   n: '#cf9a80',
   m: '#7a2e34',
   t: '#fdfcf7',
-  r: '#c8646c',
-  R: '#b5525b',
+  r: '#d47c7a',
+  R: '#c0666a',
   o: '#d4a640',
 };
 // Tono alterno para el tramado del pelo (brillo suave).
@@ -299,7 +300,7 @@ function getShared(): Shared {
     },
     mat: {
       skin,
-      nose: lambert(0xdfa98b),
+      nose: lambert(0xe4b192),
       hair,
       hairHi: lambert(HAIR_HI),
       hairTex,
