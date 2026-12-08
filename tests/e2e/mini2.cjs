@@ -1,15 +1,36 @@
 // Ayudas para las pruebas de los minijuegos nuevos (src/mini/): abrir desde el libro, tamaño de pantalla,
 // comprobar que todo cabe sin pisarse y leer el estado que deja cada juego con ?debug.
 const { sleep } = require('./lib.cjs');
-const { openBook, pickInMenu } = require('./mundo.cjs');
+const { openBook } = require('./mundo.cjs');
+
+async function pickBook(s, text) {
+  // Se desliza el libro por el centro (a los lados pueden estar los mandos) hasta ver la opción entera.
+  for (let i = 0; i < 8; i++) {
+    const r = await s.ev((t) => {
+      const menu = document.querySelector('.chapter-menu');
+      const b = [...menu.querySelectorAll('button')].find((x) => x.textContent.includes(t));
+      if (!b) return null;
+      const mr = menu.getBoundingClientRect(), br = b.getBoundingClientRect();
+      const top = document.elementFromPoint(br.x + br.width / 2, br.y + br.height / 2);
+      return { ok: br.top >= mr.top && br.bottom <= Math.min(mr.bottom, innerHeight) && !!top && b.contains(top), below: br.top > mr.top, cx: mr.x + mr.width / 2, top: mr.top, bottom: Math.min(mr.bottom, innerHeight) };
+    }, text);
+    if (!r) return s.ok(false, `no hay opción ${text}`);
+    if (r.ok) break;
+    const a = r.bottom - 30, b = r.top + 60;
+    if (r.below) await s.swipe(r.cx, a, r.cx, b, 10); else await s.swipe(r.cx, b, r.cx, a, 10);
+    await sleep(300);
+  }
+  return s.tap(`.chapter-menu button:has-text("${text}")`, text);
+}
 
 async function openMini(s, text) {
   if (!(await openBook(s))) return s.ok(false, 'se abre el libro');
-  if (!(await pickInMenu(s, '.chapter-menu', text))) return false;
+  if (!(await pickBook(s, text))) return false;
   for (let i = 0; i < 40; i++) {
     if (await s.visible('.mini2')) { await sleep(300); return true; }
     await sleep(250);
   }
+  await s.snap('no_se_abre');
   return s.ok(false, `se abre ${text}`);
 }
 
@@ -64,4 +85,4 @@ async function leave(s, where) {
   await s.worldOk(where);
 }
 
-module.exports = { openMini, setSize, checkLayout, state, medal, cardText, waitCard, leave };
+module.exports = { pickBook, openMini, setSize, checkLayout, state, medal, cardText, waitCard, leave };
