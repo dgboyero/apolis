@@ -130,6 +130,19 @@ export function buildFurniture(id: string): THREE.Group {
       add(0x263238, 0, 1.05, 0, 0.4, 0.3, 0.4);
       add(0xd62828, 0, 0.58, 0, 0.52, 0.08, 0.52);
       break;
+    case 'furn_olympic_cup':
+      // Copa de la Olimpiada: peana de dos pisos, copa ancha, asas y lazo rojo.
+      add(0x1d3557, 0, 0, 0, 0.56, 0.14, 0.56);
+      add(0xf7f7f7, 0, 0.14, 0, 0.42, 0.1, 0.42);
+      add(0xd9a400, 0, 0.24, 0, 0.1, 0.26, 0.1, true);
+      add(0xffc800, 0, 0.5, 0, 0.5, 0.12, 0.5, true);
+      add(0xffc800, 0, 0.62, 0, 0.42, 0.3, 0.42, true);
+      add(0xffc800, 0.3, 0.66, 0, 0.12, 0.08, 0.08, true);
+      add(0xffc800, -0.3, 0.66, 0, 0.12, 0.08, 0.08, true);
+      add(0xffc800, 0.34, 0.74, 0, 0.06, 0.16, 0.08, true);
+      add(0xffc800, -0.34, 0.74, 0, 0.06, 0.16, 0.08, true);
+      add(0xe53935, 0, 0.56, -0.215, 0.2, 0.12, 0.02);
+      break;
     default:
       if (!giantTrophyModel(id, add)) add(wood, 0, 0, 0, 0.6, 0.6, 0.6);
   }
@@ -325,7 +338,7 @@ export class Furniture {
       const name = document.createElement('b');
       name.textContent = item.name;
       const small = document.createElement('small');
-      small.textContent = n ? `Tienes ${n}` : item.giant ? 'Se gana venciendo a un gigante' : item.fest ? 'Se gana en las fiestas' : item.star ? 'Se gana con estrellas' : `${item.price} 🪙`;
+      small.textContent = n ? `Tienes ${n}` : item.giant ? 'Se gana venciendo a un gigante' : item.fest ? 'Se gana en las fiestas' : item.id === 'furn_olympic_cup' ? 'Se gana en la Olimpiada' : item.star ? 'Se gana con estrellas' : `${item.price} 🪙`;
       card.append(big, name, small);
       if (n > 0) {
         const put = funButton('Poner', 'fun-go', () => this.place(item));

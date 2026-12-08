@@ -15,4 +15,6 @@ export interface MiniEntry {
   needsFriends?: boolean;
 }
 
-export const MINIS: MiniEntry[] = [];
+export const MINIS: MiniEntry[] = [
+  { id: 'olimpiada', title: 'Olimpiada del cole', emoji: '🏅', load: () => import('./olimpiada/Olimpiada') },
+];

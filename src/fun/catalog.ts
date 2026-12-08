@@ -73,6 +73,8 @@ export const FURNITURE: CatalogItem[] = [
   { id: 'fest_snowman', name: 'Muñeco de nieve', emoji: '⛄', price: 0, star: true, fest: true },
   // Trofeos de los jefes gigantes.
   ...GIANT_TROPHIES,
+  // Premio de la Olimpiada del cole (src/mini/olimpiada/): una medalla en las tres pruebas.
+  { id: 'furn_olympic_cup', name: 'Copa de la Olimpiada', emoji: '🏆', price: 0, star: true },
 ];
 
 // Premio cada 5 estrellas: monedas extra y algo especial.

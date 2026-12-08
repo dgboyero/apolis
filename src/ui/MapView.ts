@@ -55,6 +55,7 @@ function placeInfo(key: string): [string, string] {
     shipping_bin: ['📦', 'Caja de venta'],
     secret: ['❓', 'Sitio secreto'],
     starter_cave: ['⛏️', 'Cueva'],
+    cole: ['🏫', 'El cole'],
   };
   return names[key] ?? ['📍', key];
 }
