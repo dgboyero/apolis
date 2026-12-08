@@ -6,7 +6,7 @@ const { openBook } = require('../mundo.cjs');
 const { setSize } = require('../mini2.cjs');
 
 const SIZES = [[780, 360], [846, 384], [915, 412], [360, 780], [412, 915]];
-const CTRLS = '#stick, #buttons button, #kid-bar > button, #tools button, #hotbar, #minimap, #kid-clock, #btn-backpack, #btn-dragon, #seed-selector, .fun-btn, #context-actions > button';
+const CTRLS = '#stick, #buttons button, #kid-bar > button, #tools button, #hotbar, #minimap, #kid-clock, #btn-backpack, #btn-dragon, #btn-ride, #ride-fly button, #seed-selector, .fun-btn, #context-actions > button';
 
 async function hud(s) {
   const r = await s.ev((sel) => {

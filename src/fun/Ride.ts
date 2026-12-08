@@ -22,10 +22,10 @@ const STYLE = `
 #btn-ride.riding{background:#c0392b}
 #btn-ride.locked{background:#5b5b5b;border-color:#ccc}
 body.touch #btn-ride{width:var(--tap,64px);height:var(--tap,64px);left:var(--edge,10px);
-  bottom:calc(max(12px,env(safe-area-inset-bottom)) + clamp(100px,36vh,130px) + 8px)}
+  bottom:calc(max(12px,env(safe-area-inset-bottom)) + var(--stick,clamp(100px,36vh,130px)) + 8px)}
 #ride-level{position:absolute;left:max(30px,calc(env(safe-area-inset-left) + 30px));bottom:308px;min-width:96px;padding:2px 8px;border-radius:10px;
   background:rgba(0,0,0,.55);color:#fff;font:800 12px system-ui,sans-serif;pointer-events:none;z-index:15}
-body.touch #ride-level{left:var(--edge,10px);bottom:calc(max(12px,env(safe-area-inset-bottom)) + clamp(100px,36vh,130px) + 12px + var(--tap,64px))}
+body.touch #ride-level{left:var(--edge,10px);bottom:calc(max(12px,env(safe-area-inset-bottom)) + var(--stick,clamp(100px,36vh,130px)) + 12px + var(--tap,64px))}
 #ride-level i{display:block;height:5px;margin-top:2px;border-radius:3px;background:rgba(255,255,255,.3);overflow:hidden}
 #ride-level i b{display:block;height:100%;background:#ffd23f}
 #ride-fly{position:absolute;right:calc(24px + 82px);bottom:240px;display:flex;gap:8px;pointer-events:auto;z-index:15}
