@@ -73,3 +73,9 @@ Riesgos: algunas redes móviles bloquean la conexión directa (hace falta un ser
 - Guardado: experiencia en profile.petXp y profile.dragonXp (clave apolis.fun, viaja a la nube con el perfil). Red: la pose de la mascota lleva dos números más (montado y en el aire) y RemotePlayers.setLift sube el muñeco del que va montado.
 - El gran dragón (el del huevo) también sube de nivel volando y vuela más rápido por nivel.
 - Prueba: npm run test:e2e -- montura (780x360 táctil).
+
+## Mandos táctiles y pantalla completa (v0.9.5)
+- Tamaños por el lado corto de la pantalla (vmin) en src/ui/KidUi.ts: --tap (botones, 46 px en 360 y 53 en 412), --stick (joystick, unos 100 px en 360) y --mini (minimapa). Vale en horizontal y en vertical. En vertical el reloj y el minimapa bajan bajo la fila izquierda, y la barra de bloques y las acciones del centro suben encima de los mandos.
+- Con el libro de capítulos abierto se ocultan el joystick y los botones (body:has(.chapter-menu:not([hidden])) #touch) y el botón Cerrar queda fijo abajo.
+- Prueba: tests/e2e/suites/libro-mandos.cjs (780x360, 846x384, 915x412, 360x780 y 412x915: nada se pisa, todo recibe el dedo y el centro queda libre).
+- Pantalla completa (src/ui/Fullscreen.ts): en táctil se pide en el primer toque (pointerup) y otra vez si se sale, salvo en diálogos, campos, el libro y el botón de Google (pedirla gasta el gesto y el navegador bloquearía la ventana de inicio de sesión). No se fija la orientación. Se desactiva en Más con «Pantalla completa sola» (localStorage apolis.fullscreen.auto = '0'). El manifest pide fullscreen con orientación libre.

@@ -106,7 +106,7 @@ export class HideAndSeek implements HideGame {
   private say(text: string): void { this.news = text; this.newsT = 3; }
   private dur(p: Phase): number {
     const f = this.fast;
-    return p === 'count' ? (f ? 5 : 10) : p === 'seek' ? (f ? 30 : 60) : p === 'roundEnd' ? (f ? 2 : 4) : 0;
+    return p === 'count' ? (f ? 5 : 10) : p === 'seek' ? (f ? 45 : 60) : p === 'roundEnd' ? (f ? 2 : 4) : 0;
   }
 
   state(): Record<string, unknown> {

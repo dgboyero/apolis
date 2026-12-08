@@ -2,7 +2,7 @@
 // del mismo navegador sin pantalla. Se crea la sala con [data-host] y se entra con [data-join] y #lobby-code.
 // Uno cuenta con la pantalla tapada, los demás se mueven con el joystick, el que busca toca «¡Te pillé!» cerca
 // (y lejos no vale), el tiempo se acaba, rotan los turnos y al final hay puntos, medallas y monedas.
-// Con ?debug, window.__apolisEsconditeFast acorta los tiempos (cuenta 5 s, búsqueda 30 s).
+// Con ?debug, window.__apolisEsconditeFast acorta los tiempos (cuenta 5 s, búsqueda 45 s: con tres móviles en un PC cargado 30 s no daban).
 const { sleep, mobileSession } = require('../lib.cjs');
 const { openBook } = require('../mundo.cjs');
 const { pickBook } = require('../mini2.cjs');
@@ -43,7 +43,7 @@ async function hostRoom(s, url) {
   for (let i = 0; i < 120 && !(await s.visible('[data-host]')); i++) await sleep(250);
   await s.tap('[data-host]', 'Invitar a un amigo');
   let code = '';
-  for (let i = 0; i < 120 && !/^[A-Z0-9]{4}$/.test(code); i++) { await sleep(250); code = (await s.ev(() => document.querySelector('[data-room-code]')?.textContent?.trim() ?? '')) || ''; }
+  for (let i = 0; i < 240 && !/^[A-Z0-9]{4}$/.test(code); i++) { await sleep(250); code = (await s.ev(() => document.querySelector('[data-room-code]')?.textContent?.trim() ?? '')) || ''; }
   s.ok(/^[A-Z0-9]{4}$/.test(code), 'código de sala', code);
   return code;
 }
@@ -181,7 +181,9 @@ module.exports = async function escondite(s, url) {
       const ta = await panel(s), tl = await panel(g1);
       s.ok(end?.scores[end.me] === 3 && /oro/.test(ta), 'Ana gana con 3 puntos y oro', ta);
       g1.ok(endG?.scores[endG.me] === 0 && /plata/.test(tl), 'Leo pierde sin puntos y saca plata', tl);
-      s.ok((await s.inv('coins')) - c0 === 14 && (await g1.inv('coins')) - c1 === 5, 'monedas según puntos', `${(await s.inv('coins')) - c0} y ${(await g1.inv('coins')) - c1}`);
+      // El premio sale en el cartel y llega a la mochila (en partidas largas pueden sumarse monedas de otras cosas del mundo).
+      const da = (await s.inv('coins')) - c0, dl = (await g1.inv('coins')) - c1;
+      s.ok(/\+14 monedas/.test(ta) && /\+5 monedas/.test(tl) && da >= 14 && dl >= 5, 'monedas según puntos', `${da} y ${dl}`);
       s.ok((await s.ev(() => window.__apolis.minis.stats.medals.escondite)) === 'gold', 'medalla guardada');
       await layout(s, 'final');
       await s.tap('.hs-main', 'Vale');
@@ -197,11 +199,12 @@ module.exports = async function escondite(s, url) {
     s.step = 'tres jugadores';
     for (const x of extra.splice(0)) s.issues.push(...(await x.finish()));
     await s.page.setViewportSize({ width: 780, height: 360 });
+    s.W = 780; s.H = 360;
     const code3 = await hostRoom(s, url);
     const b = await mobileSession(browser, 'escondite-leo3', port);
     const c = await mobileSession(browser, 'escondite-eva3', port);
     extra.push(b, c);
-    for (const x of [b, c]) { x.step = 'tres jugadores'; await x.page.setViewportSize({ width: 780, height: 360 }); }
+    for (const x of [b, c]) { x.step = 'tres jugadores'; await x.page.setViewportSize({ width: 780, height: 360 }); x.W = 780; x.H = 360; }
     await joinRoom(b, url, 'Leo', code3);
     await enterWorld(b);
     await joinRoom(c, url, 'Eva', code3);
@@ -217,6 +220,8 @@ module.exports = async function escondite(s, url) {
       await waitHs(s, (st) => st.phase === 'seek', 10000);
       await layout(s, 'buscando 780');
       for (const h of [b, c]) {
+        const st = await hs(s);
+        console.log(`    antes de pillar: fase ${st?.phase}, quedan ${Math.round(st?.left ?? 0)} s, pillados ${st?.caught?.length}`);
         await tpTo(s, await posOf(h));
         await s.tap('.hs-catch', '¡Te pillé!');
         await sleep(2300);
