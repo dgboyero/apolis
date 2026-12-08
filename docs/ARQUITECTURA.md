@@ -21,7 +21,7 @@
 Regla para trabajo en paralelo: un agente por módulo y por rama (`feat/<modulo>-<tarea>`). Los módulos se comunican por interfaces pequeñas (`World.get/set/onChange`, `Player`, `Input`). Cambios en `main.ts` o en interfaces compartidas, solo el agente en control.
 
 ## Multijugador entre móviles: evaluación
-Objetivo: que Hugo y Iker jueguen juntos en el mismo mundo, cada uno con su móvil o tablet.
+Objetivo: jugar juntos en el mismo mundo, cada persona desde su móvil o tablet.
 
 | Opción | Cómo funciona | Coste y mantenimiento | Valoración |
 |---|---|---|---|
