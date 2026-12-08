@@ -1,6 +1,7 @@
 // Progreso de diversión del jugador en este móvil (mascota, ropa, pegatinas, récords).
 // Va en localStorage y no en el guardado del mundo: lo conservas aunque juegues en el mundo de un amigo.
-export type PetKind = 'dog' | 'cat' | 'dragon';
+export type PetKind = 'dog' | 'cat' | 'dragon' | 'horse';
+export const ALL_PET_KINDS: PetKind[] = ['dog', 'cat', 'dragon', 'horse'];
 
 export interface Look {
   color: number; // índice de BODY_COLORS
@@ -12,6 +13,7 @@ export interface Look {
 export interface FunProfile {
   pet: PetKind | null;
   petXp: Record<PetKind, number>;
+  dragonXp: number; // experiencia del gran dragón (el del huevo), que también sube de nivel volando
   look: Look;
   unlocked: string[]; // gorros, capas y colores ganados con estrellas
   stickers: Record<string, number>; // id -> fecha en ms
@@ -24,7 +26,8 @@ const KEY = 'apolis.fun';
 function fresh(): FunProfile {
   return {
     pet: null,
-    petXp: { dog: 0, cat: 0, dragon: 0 },
+    petXp: { dog: 0, cat: 0, dragon: 0, horse: 0 },
+    dragonXp: 0,
     look: { color: 0, hat: 'none', cape: 'none', aura: 0 },
     unlocked: [],
     stickers: {},
@@ -38,9 +41,10 @@ function load(): FunProfile {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<FunProfile> | null;
     if (!raw || typeof raw !== 'object') return p;
-    if (raw.pet === 'dog' || raw.pet === 'cat' || raw.pet === 'dragon') p.pet = raw.pet;
+    if (ALL_PET_KINDS.includes(raw.pet as PetKind)) p.pet = raw.pet as PetKind;
+    if (typeof raw.dragonXp === 'number' && raw.dragonXp >= 0) p.dragonXp = raw.dragonXp;
     if (raw.petXp && typeof raw.petXp === 'object') {
-      for (const k of ['dog', 'cat', 'dragon'] as const) {
+      for (const k of ALL_PET_KINDS) {
         const v = (raw.petXp as Record<string, unknown>)[k];
         if (typeof v === 'number' && v >= 0) p.petXp[k] = v;
       }

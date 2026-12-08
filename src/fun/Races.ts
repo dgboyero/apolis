@@ -68,8 +68,13 @@ export class Races {
     return !!this.circuit;
   }
 
+  // Vale el gran dragón o una mascota montada que ya vuela.
   private mounted(): boolean {
-    return !!this.fun.ctx.mount?.active;
+    return !!this.fun.ctx.mount?.active || this.fun.ride.flying;
+  }
+
+  private seat(): THREE.Vector3 {
+    return this.fun.ctx.mount?.active ? this.fun.ctx.mount.position : this.fun.ctx.player.pos;
   }
 
   private request(c: Circuit): void {
@@ -78,7 +83,7 @@ export class Races {
     if (this.mounted()) this.begin(c);
     else {
       this.pending = c;
-      this.fun.ctx.say('🐉 Monta en tu dragón (botón Montar) y empieza la carrera');
+      this.fun.ctx.say('🐉 Monta en tu dragón o en una mascota que vuele (botón Montar) y empieza la carrera');
     }
   }
 
@@ -86,7 +91,7 @@ export class Races {
   private begin(c: Circuit): void {
     this.pending = null;
     const ctx = this.fun.ctx;
-    const start = ctx.mount!.position.clone();
+    const start = this.seat().clone();
     const yaw = ctx.player.yaw;
     const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
     // El dragón no sale del centro del mundo (0 a 256): el circuito es una vuelta alrededor de un punto.
@@ -158,10 +163,10 @@ export class Races {
     const c = this.circuit;
     if (!c) return;
     if (!this.mounted()) {
-      this.stop('Te has bajado del dragón. Carrera cancelada');
+      this.stop('Te has bajado. Carrera cancelada');
       return;
     }
-    const seat = this.fun.ctx.mount!.position;
+    const seat = this.seat();
     if (this.countdown > 0) {
       const before = Math.ceil(this.countdown);
       this.countdown -= dt;

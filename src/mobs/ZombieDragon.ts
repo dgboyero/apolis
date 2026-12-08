@@ -7,6 +7,8 @@ import { dimAt, dimBounds } from '../world/gen/ChunkGen';
 const area = (x: number) => dimBounds(dimAt(x));
 const inX = (x: number, m: number, at = x) => { const b = area(at); return THREE.MathUtils.clamp(x, b.x0 + m, b.x1 - m); };
 const inZ = (z: number, m: number, at: number) => { const b = area(at); return THREE.MathUtils.clamp(z, b.z0 + m, b.z1 - m); };
+import { profile, saveProfile, petLevel } from '../fun/FunState';
+import { funToast } from '../fun/ui';
 import { addCube, capturePlayer, isCapturing, movePlayerTo, visibleHitDistance } from './MobSupport';
 
 const BODY_CLEARANCE = 1.4;
@@ -94,6 +96,7 @@ export class ZombieDragon {
   private lastBossDay = 0;
   private bossTime = 0;
   private bossHits = 0;
+  private xpTime = 0;
 
   constructor(private readonly ctx: GameContext) {
     this.model.visible = false;
@@ -135,7 +138,11 @@ export class ZombieDragon {
     if (!this.mounted) this.landing = false;
     if (!isCapturing(this.ctx)) {
       if (this.mounted) this.flyWithRider(dt);
-      else if (this.state === 'pet') this.followPlayer(dt);
+      else if (this.state === 'pet') {
+        // Si te alejas mucho (teletransporte, portal) vuelve a tu lado, como la mascota.
+        if (this.model.position.distanceToSquared(this.ctx.player.pos) > 24 * 24) this.spawnPet();
+        else this.followPlayer(dt);
+      }
       else if (this.state === 'boss') this.flyAsBoss(dt);
     }
 
@@ -324,7 +331,16 @@ export class ZombieDragon {
       }
     } else {
       const { player } = this.ctx;
-      const speed = 8 + this.moveZ * 8;
+      // El gran dragón también sube de nivel volando (un punto cada 5 s) y cada nivel vuela algo más rápido.
+      if ((this.xpTime += dt) >= 5) {
+        this.xpTime = 0;
+        const before = petLevel(profile.dragonXp).level;
+        profile.dragonXp += 1;
+        saveProfile();
+        const level = petLevel(profile.dragonXp).level;
+        if (level > before) funToast('🐉', `¡Tu gran dragón sube a nivel ${level}! Ahora vuela más rápido`);
+      }
+      const speed = (8 + this.moveZ * 8) * (1 + (petLevel(profile.dragonXp).level - 1) * 0.06);
       position.addScaledVector(player.lookDir(), speed * dt);
       this.keepOverMap(position);
       this.model.rotation.y = player.yaw;

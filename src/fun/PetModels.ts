@@ -101,6 +101,32 @@ export function buildPetModel(kind: PetKind): PetModel {
       box(leg, light, 0, -0.23, -0.01, 0.105, 0.05, 0.11);
       legs.push(leg);
     }
+  } else if (kind === 'horse') {
+    // Caballito: más grande que las otras mascotas, ya tiene tamaño de montura.
+    const coat = 0xb5753e, mane = 0x4a2c17, light = 0xf1e0c5, hoof = 0x3b2a20;
+    box(body, coat, 0, 0.82, 0, 0.5, 0.46, 1.1);
+    box(body, light, 0, 0.6, -0.05, 0.4, 0.06, 0.8);
+    box(body, 0xc0392b, 0, 1.07, 0.05, 0.52, 0.06, 0.42);
+    head = pivot(body, 0, 1.05, -0.5);
+    box(head, coat, 0, 0.12, -0.02, 0.3, 0.5, 0.3);
+    box(head, coat, 0, 0.3, -0.28, 0.28, 0.26, 0.42);
+    box(head, light, 0, 0.24, -0.5, 0.22, 0.16, 0.06);
+    box(head, 0x1b1b1b, -0.15, 0.38, -0.3, 0.02, 0.07, 0.07);
+    box(head, 0x1b1b1b, 0.15, 0.38, -0.3, 0.02, 0.07, 0.07);
+    box(head, mane, 0, 0.3, 0.14, 0.1, 0.5, 0.1);
+    for (const sx of [-1, 1]) {
+      const ear = pivot(head, sx * 0.09, 0.45, -0.12);
+      box(ear, coat, 0, 0.07, 0, 0.07, 0.14, 0.06);
+      ears.push(ear);
+    }
+    tail = pivot(body, 0, 0.98, 0.56);
+    box(tail, mane, 0, -0.18, 0.08, 0.1, 0.42, 0.1);
+    for (const [x, z] of [[-0.16, -0.4], [0.16, -0.4], [-0.16, 0.4], [0.16, 0.4]]) {
+      const leg = pivot(root, x, 0.62, z);
+      box(leg, coat, 0, -0.29, 0, 0.13, 0.58, 0.14);
+      box(leg, hoof, 0, -0.58, 0, 0.15, 0.08, 0.16);
+      legs.push(leg);
+    }
   } else {
     const scale = 0x46c08a, belly = 0xffe28a, horn = 0xfff4d6, wing = 0x9be7c4;
     box(body, scale, 0, 0.42, 0, 0.4, 0.36, 0.6);

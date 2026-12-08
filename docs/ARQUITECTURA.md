@@ -65,3 +65,11 @@ Riesgos: algunas redes móviles bloquean la conexión directa (hace falta un ser
 - Service worker: se registra 12 s después de cargar. Solo precarga los ficheros del build y los de la raíz de public (no public/arte, public/data ni public/expedicion).
 - En producción `renderer.debug.checkShaderErrors = false` (sin lecturas síncronas del registro de shaders).
 - Nada pesado en el arranque: lo que no se usa al entrar va con import dinámico.
+
+## Monturas (v0.9.4)
+- Toda mascota de src/fun/ (perro Pipo, gato Misi, dragoncito Chispa y caballo Trueno) se monta desde el nivel 2 (las 3 manzanas del regalo ya lo dan). Habilidades por nivel en src/fun/Mounts.ts (SKILLS y rideStats): correr más, salto alto, doble salto, planear, volar (el dragoncito desde el nivel 2, los demás en el 10) y una propia: olfato montado y excavar (perro), trepar (gato), nadar rápido (caballo), aliento de fuego (dragoncito).
+- src/fun/Ride.ts: botón Montar o Bajar (#btn-ride, solo con la mascota cerca), Subir y Bajar al volar (#ride-fly), habilidad (#btn-ride-act en la columna de acciones) y barra de nivel (#ride-level). Ir montado usa la física del jugador con Player.ride (no ctx.mount, que sigue siendo solo del gran dragón): se puede romper y poner.
+- Sin daño por caída montado y bajada suave en el aire (Player.ride.soft y maxFall). FunDeps.canRide (main.ts) baja al jugador en luchas, capítulos, minijuegos, viajes de dimensión y con el gran dragón.
+- Guardado: experiencia en profile.petXp y profile.dragonXp (clave apolis.fun, viaja a la nube con el perfil). Red: la pose de la mascota lleva dos números más (montado y en el aire) y RemotePlayers.setLift sube el muñeco del que va montado.
+- El gran dragón (el del huevo) también sube de nivel volando y vuela más rápido por nivel.
+- Prueba: npm run test:e2e -- montura (780x360 táctil).

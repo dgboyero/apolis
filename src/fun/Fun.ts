@@ -10,6 +10,8 @@ import { Album } from './Album';
 import { Wardrobe } from './Wardrobe';
 import { Furniture } from './Furniture';
 import { Races } from './Races';
+import { Ride } from './Ride';
+import { RIDE_LEVEL, SKILLS } from './Mounts';
 
 // Pestaña del panel de diversión (botón 🎉): cada módulo pone la suya.
 export interface FunTab {
@@ -24,6 +26,7 @@ export interface FunDeps {
   remotePlayers: RemotePlayers;
   sfxVolume: () => number;
   canPlay: () => boolean; // jugando sin ventanas, lucha ni capítulo
+  canRide?: () => boolean; // se puede ir montado (fuera de minijuegos, luchas, capítulos y del gran dragón)
 }
 
 // Punto de entrada de la diversión: mascota, estrellas, carreras de dragón, ropa, muebles y álbum.
@@ -33,6 +36,7 @@ export class Fun {
   readonly stars: Stars;
   readonly album: Album;
   readonly races: Races;
+  readonly ride: Ride;
   // Candado de números (lo pone main con los retos de mates). Devuelve false si no se puede abrir ahora.
   mathLock: ((title: string, onOk: () => void) => boolean) | null = null;
   private readonly remotePets: RemotePets;
@@ -68,7 +72,7 @@ export class Fun {
       canPlay: () => !this.isOpen && deps.canPlay(),
     }, (b) => addContextButton(ctx.hud, b));
     this.pet = new Pet(ctx, { stars: () => this.stars.remaining(), event: (n) => this.event(n) });
-    this.remotePets = new RemotePets(ctx.scene);
+    this.remotePets = new RemotePets(ctx.scene, (id, riding) => deps.remotePlayers.setLift(id, riding ? 0.55 : 0));
 
     this.button = funButton('🎉', 'fun-btn', () => this.open());
     this.button.id = 'btn-fun';
@@ -107,6 +111,7 @@ export class Fun {
     this.listeners.add((n) => { if (n === 'star') this.refreshBadge(); });
     new Wardrobe(this);
     new Furniture(this);
+    this.ride = new Ride(this);
     this.races = new Races(this);
     this.album = new Album(this);
     this.refreshBadge();
@@ -222,8 +227,20 @@ export class Fun {
       bar.appendChild(fill);
       const p = document.createElement('p');
       p.textContent = lv.level >= 10 ? '¡Nivel máximo! Es la mascota más lista del mundo.'
-        : `Acarícialo y dale de comer para que suba de nivel. Cuanto más nivel, más lejos huele cofres, minerales y estrellas.`;
-      b.append(h, bar, p);
+        : lv.level < RIDE_LEVEL ? `Dale de comer y acarícialo. En el nivel ${RIDE_LEVEL} podrás montarlo con el botón Montar.`
+          : 'Acarícialo, dale de comer y móntalo para que suba de nivel y gane habilidades.';
+      // Habilidades de montura: las ganadas en color y las que faltan con su nivel.
+      const skills = document.createElement('div');
+      skills.className = 'fun-skills';
+      for (const k of SKILLS[pet.kind]) {
+        const tag = document.createElement('span');
+        const got = k.level <= lv.level;
+        tag.textContent = `${k.icon} ${k.name}${got ? '' : ` · nivel ${k.level}`}`;
+        tag.title = k.text;
+        tag.style.cssText = `display:inline-block;margin:2px 4px 2px 0;padding:3px 8px;border-radius:10px;font-weight:700;font-size:13px;${got ? 'background:#2e9d5b;color:#fff' : 'background:#e8e8e8;color:#666'}`;
+        skills.appendChild(tag);
+      }
+      b.append(h, bar, p, skills);
     } else {
       h.textContent = '¡Elige tu mascota!';
       const p = document.createElement('p');
@@ -246,6 +263,7 @@ export class Fun {
       txt.textContent = `${info.text} Nivel ${lvl}.`;
       const go = funButton(pet.kind === kind ? 'Es tu mascota' : 'Elegir', 'fun-go', () => {
         const first = !profile.pet;
+        this.ride.stop();
         pet.setKind(kind);
         if (first) {
           this.ctx.inventory.add('apple', 3);
@@ -269,7 +287,9 @@ export class Fun {
 
   update(dt: number): void {
     if (!this.started) return;
+    this.pet.sniffRiding = !!this.pet.kind && this.ride.riding && SKILLS[this.pet.kind].some((k) => k.id === 'sniff' && k.level <= this.pet.level);
     this.pet.update(dt);
+    this.ride.update(dt);
     this.stars.update(dt);
     this.remotePets.update(dt);
     this.tickers.forEach((t) => t(dt));

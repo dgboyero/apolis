@@ -338,7 +338,9 @@ const net: Net = new Net(
 );
 const entitySync = new EntitySync(net, remotePlayers);
 // Diversión (src/fun/): mascota, estrellas, carreras de dragón, ropa, muebles y álbum.
-const fun = new Fun(ctx, { net, remotePlayers, sfxVolume: () => (audio.getMode() === 'mute' ? 0 : audio.getSfxVolume()), canPlay: (): boolean => !blocked() });
+const fun = new Fun(ctx, { net, remotePlayers, sfxVolume: () => (audio.getMode() === 'mute' ? 0 : audio.getSfxVolume()), canPlay: (): boolean => !blocked(),
+  // Montar la mascota: no en luchas, capítulos ni minijuegos, ni a la vez que el gran dragón.
+  canRide: (): boolean => playing && !fighting && !inChapter && !dimensions.busy && !ctx.mount?.active && !isCapturing(ctx) });
 entitySync.onFun = (message, from) => fun.receive(message, from);
 // Fiestas de la aldea por estación (src/festivals/): calendario, aviso, decoración, música y minijuegos.
 const festivals = new Festivals({ fun, family: () => game?.family ?? null, play: (s) => audio.play(s), inMainWorld: () => dimAt(player.pos.x) === Dim.Main, canPlay: (): boolean => !blocked() });
@@ -461,6 +463,7 @@ function myName(): string {
 async function startFight(opts: FightOpts): Promise<void> {
   if (fighting) return;
   fighting = true;
+  fun.ride.stop();
   fightBtn.hidden = true;
   audio.setMood('fight');
   audio.setWalking(0, true, 'grass');

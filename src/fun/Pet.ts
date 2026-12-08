@@ -4,12 +4,15 @@ import { Block } from '../world/blocks';
 import { profile, saveProfile, petLevel, type PetKind } from './FunState';
 import { buildPetModel, animatePet, type PetModel } from './PetModels';
 import { funSound, funToast, makeLabel, type Label } from './ui';
+import { skillsAt, nextSkill } from './Mounts';
 
-export const PET_KINDS: PetKind[] = ['dog', 'cat', 'dragon'];
+// El orden importa: viaja por red como número (el caballo va el último para que los móviles antiguos lo ignoren).
+export const PET_KINDS: PetKind[] = ['dog', 'cat', 'dragon', 'horse'];
 export const PET_INFO: Record<PetKind, { name: string; emoji: string; label: string; text: string }> = {
   dog: { name: 'Pipo', emoji: '🐶', label: 'Perrito', text: 'Tiene muy buen olfato para los cofres.' },
   cat: { name: 'Misi', emoji: '🐱', label: 'Gatito', text: 'Salta muy alto y encuentra minerales.' },
-  dragon: { name: 'Chispa', emoji: '🐲', label: 'Dragoncito', text: 'Un dragón bebé que vuela un poquito.' },
+  dragon: { name: 'Chispa', emoji: '🐲', label: 'Dragoncito', text: 'Un dragón bebé. Montado, vuela desde el nivel 2.' },
+  horse: { name: 'Trueno', emoji: '🐴', label: 'Caballito', text: 'El más rápido. Montado, galopa y nada.' },
 };
 
 // Comida que acepta la mascota, por orden de preferencia.
@@ -36,6 +39,18 @@ const ORE_NAMES: Partial<Record<Block, [string, string, number]>> = {
 
 const GRAVITY = 22;
 
+// Tamaño al ir montado: la mascota crece para que quepa el jinete (lomo a algo más de un bloque).
+const rideScales = new Map<PetKind, number>();
+export function rideScale(kind: PetKind): number {
+  let s = rideScales.get(kind);
+  if (s === undefined) {
+    const size = new THREE.Box3().setFromObject(buildPetModel(kind).root).getSize(new THREE.Vector3());
+    s = Math.max(1, 1.35 / Math.max(0.3, size.y));
+    rideScales.set(kind, s);
+  }
+  return s;
+}
+
 export class Pet {
   kind: PetKind | null = null;
   private model: PetModel | null = null;
@@ -60,6 +75,10 @@ export class Pet {
   private heartMaterial: THREE.SpriteMaterial | null = null;
   private patCooldown = 0;
   private lastLevel = 1;
+  // Montada por el jugador (src/fun/Ride.ts): va debajo de él y no busca cosas por su cuenta.
+  riding = false;
+  // Con Olfato montado sigue oliendo tesoros aunque vayas encima.
+  sniffRiding = false;
 
   constructor(
     private readonly ctx: GameContext,
@@ -116,9 +135,21 @@ export class Pet {
     funSound(this.kind === 'cat' ? 'meow' : this.kind === 'dragon' ? 'roar' : 'bark');
   }
 
+  setRiding(on: boolean): void {
+    if (!this.kind) return;
+    this.riding = on;
+    this.label.sprite.visible = !on;
+    if (on) this.bubble.sprite.visible = false;
+    else {
+      this.placeNearPlayer();
+      this.happy = 1;
+    }
+    this.refreshLabel();
+  }
+
   private refreshLabel(): void {
     this.label.draw(`${this.name} · nivel ${this.level}`);
-    const s = 1 + (this.level - 1) * 0.05;
+    const s = this.riding && this.kind ? rideScale(this.kind) : 1 + (this.level - 1) * 0.05;
     this.model?.root.scale.setScalar(s);
     this.label.sprite.position.y = 1.15 * s;
     this.bubble.sprite.position.y = 1.75 * s;
@@ -151,7 +182,13 @@ export class Pet {
     const level = this.level;
     if (level > this.lastLevel) {
       this.lastLevel = level;
-      funToast(PET_INFO[this.kind].emoji, `¡${this.name} sube a nivel ${level}!`);
+      // Aviso con la habilidad nueva (o la que viene después).
+      const fresh = skillsAt(this.kind, level);
+      const next = nextSkill(this.kind, level);
+      const extra = fresh.length ? ` Nuevo: ${fresh.map((k) => `${k.icon} ${k.name}`).join(' y ')}`
+        : next ? ` En el nivel ${next.level}: ${next.icon} ${next.name}` : '';
+      funToast(PET_INFO[this.kind].emoji, `¡${this.name} sube a nivel ${level}!${extra}`);
+      if (fresh.length) this.ctx.say(`${fresh[0].icon} ${fresh[0].text}`);
       funSound('prize');
       this.vy = 7;
       this.happy = 1;
@@ -284,6 +321,10 @@ export class Pet {
     if (this.bubbleTimer > 0 && (this.bubbleTimer -= dt) <= 0) this.bubble.sprite.visible = false;
 
     const player = this.ctx.player;
+    if (this.riding) {
+      this.updateRiding(dt);
+      return;
+    }
     const mounted = !!this.ctx.mount?.active;
     const dxp = player.pos.x - this.pos.x, dzp = player.pos.z - this.pos.z;
     const distP = Math.hypot(dxp, dzp);
@@ -359,6 +400,26 @@ export class Pet {
     animatePet(this.model, this.time, this.speed, this.sniff, this.happy, !this.onGround);
   }
 
+  // Montada: va justo debajo del jugador y mira hacia donde mira él.
+  private updateRiding(dt: number): void {
+    const player = this.ctx.player;
+    this.pos.copy(player.pos);
+    this.yaw = player.yaw;
+    this.speed = Math.hypot(player.vel.x, player.vel.z);
+    this.onGround = player.onGround;
+    this.vy = 0;
+    this.find = null;
+    if (this.sniffRiding && (this.scanTimer -= dt) <= 0) {
+      this.scanTimer = 2.5;
+      this.scan();
+      this.bubble.sprite.visible = false;
+    }
+    const r = this.root;
+    r.position.copy(this.pos);
+    r.rotation.y = this.yaw;
+    animatePet(this.model!, this.time, this.speed, 0, this.happy, !this.onGround || player.ride.fly);
+  }
+
   // Avanza si no hay pared. Si hay un escalón de un bloque, salta.
   private tryMove(mx: number, mz: number): boolean {
     const w = this.ctx.world;
@@ -398,7 +459,8 @@ export class Pet {
   pose(): number[] | null {
     if (!this.kind) return null;
     return [PET_KINDS.indexOf(this.kind), +this.pos.x.toFixed(2), +this.pos.y.toFixed(2), +this.pos.z.toFixed(2),
-      +this.root.rotation.y.toFixed(2), this.level, this.happy > 0.3 ? 1 : 0, this.sniff > 0.5 ? 1 : 0, this.speed > 0 ? 1 : 0];
+      +this.root.rotation.y.toFixed(2), this.level, this.happy > 0.3 ? 1 : 0, this.sniff > 0.5 ? 1 : 0, this.speed > 0 ? 1 : 0,
+      this.riding ? 1 : 0, this.riding && !this.onGround ? 1 : 0];
   }
 }
 
@@ -413,6 +475,8 @@ interface RemotePet {
   happy: number;
   sniff: number;
   moving: number;
+  riding: number;
+  airborne: number;
   seen: number;
 }
 
@@ -420,14 +484,15 @@ export class RemotePets {
   private readonly pets = new Map<string, RemotePet>();
   private time = 0;
 
-  constructor(private readonly scene: THREE.Scene) {}
+  // onRide avisa de quién va montado (para subir un poco su muñeco y que se vea encima de la mascota).
+  constructor(private readonly scene: THREE.Scene, private readonly onRide?: (id: string, riding: boolean) => void) {}
 
   receive(id: string, pose: unknown, owner: string): void {
     if (!Array.isArray(pose) || pose.length < 9 || !pose.every((n) => typeof n === 'number' && Number.isFinite(n))) {
       if (pose === null) this.remove(id);
       return;
     }
-    const [k, x, y, z, yaw, level, happy, sniff, moving] = pose as number[];
+    const [k, x, y, z, yaw, level, happy, sniff, moving, riding = 0, airborne = 0] = pose as number[];
     const kind = PET_KINDS[k];
     if (!kind || Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 1024) return;
     let pet = this.pets.get(id);
@@ -444,7 +509,7 @@ export class RemotePets {
       root.add(label.sprite);
       root.position.set(x, y, z);
       this.scene.add(root);
-      pet = { kind, model, root, label, target: new THREE.Vector3(x, y, z), yaw, happy: 0, sniff: 0, moving: 0, seen: 0 };
+      pet = { kind, model, root, label, target: new THREE.Vector3(x, y, z), yaw, happy: 0, sniff: 0, moving: 0, riding: 0, airborne: 0, seen: 0 };
       this.pets.set(id, pet);
     }
     pet.target.set(x, y, z);
@@ -452,9 +517,13 @@ export class RemotePets {
     pet.happy = happy;
     pet.sniff = sniff;
     pet.moving = moving;
+    pet.airborne = airborne;
     pet.seen = this.time;
+    if (!!riding !== !!pet.riding) this.onRide?.(id, !!riding);
+    pet.riding = riding;
+    pet.label.sprite.visible = !riding;
     const lvl = Math.max(1, Math.min(10, Math.round(level)));
-    pet.model.root.scale.setScalar(1 + (lvl - 1) * 0.05);
+    pet.model.root.scale.setScalar(riding ? rideScale(kind) : 1 + (lvl - 1) * 0.05);
     pet.label.draw(`${PET_INFO[kind].name} de ${owner}`);
   }
 
@@ -470,13 +539,14 @@ export class RemotePets {
       pet.root.position.lerp(pet.target, weight);
       const turn = Math.atan2(Math.sin(pet.yaw - pet.root.rotation.y), Math.cos(pet.yaw - pet.root.rotation.y));
       pet.root.rotation.y += turn * weight;
-      animatePet(pet.model, this.time, pet.moving ? 4 : 0, pet.sniff, pet.happy, false);
+      animatePet(pet.model, this.time, pet.moving ? 4 : 0, pet.sniff, pet.happy, !!pet.airborne);
     }
   }
 
   remove(id: string): void {
     const pet = this.pets.get(id);
     if (!pet) return;
+    if (pet.riding) this.onRide?.(id, false);
     this.scene.remove(pet.root);
     pet.label.dispose();
     this.pets.delete(id);

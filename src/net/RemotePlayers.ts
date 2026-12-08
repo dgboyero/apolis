@@ -27,6 +27,8 @@ interface Avatar {
   name: string;
   color: number;
   dragon: RemoteDragon | null;
+  // Altura extra cuando va montado en su mascota (se ve encima de ella).
+  lift: number;
 }
 
 export class RemotePlayers {
@@ -42,7 +44,7 @@ export class RemotePlayers {
       this.avatars.set(position.id, avatar);
     }
 
-    avatar.target.set(position.x, position.y, position.z);
+    avatar.target.set(position.x, position.y + avatar.lift, position.z);
     avatar.yaw = position.yaw;
     if (avatar.group.position.distanceToSquared(avatar.target) > 36) {
       avatar.group.position.copy(avatar.target);
@@ -75,6 +77,14 @@ export class RemotePlayers {
         flapWings(dragon.parts, dragon.flap);
       }
     }
+  }
+
+  // Mascota montada (src/fun/Ride.ts): el muñeco sube un poco para ir sentado encima.
+  setLift(id: string, lift: number): void {
+    const avatar = this.avatars.get(id);
+    if (!avatar || avatar.lift === lift) return;
+    avatar.target.y += lift - avatar.lift;
+    avatar.lift = lift;
   }
 
   // Nombre de un jugador remoto (para avisos como quién ha encontrado el tesoro).
@@ -149,7 +159,7 @@ export class RemotePlayers {
     label.scale.set(2, 0.5, 1);
     group.add(label);
     this.group.add(group);
-    return { group, material, color, label, texture, context, target, yaw: position.yaw, name: '', dragon: null };
+    return { group, material, color, label, texture, context, target, yaw: position.yaw, name: '', dragon: null, lift: 0 };
   }
 
   private receiveDragon(avatar: Avatar, pose: number[] | null): void {
