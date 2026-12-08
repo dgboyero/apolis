@@ -1,3 +1,5 @@
+import { GIANT_CAPES, GIANT_TROPHIES } from '../bosses/rewards';
+
 // Catálogo de diversión: gorros, capas, colores de camiseta, muebles y premios por estrellas.
 // Precio en monedas (0 = gratis). Lo que tiene star se gana con estrellas y no se compra.
 
@@ -8,6 +10,7 @@ export interface CatalogItem {
   price: number;
   star?: boolean;
   fest?: boolean; // se gana en las fiestas de la aldea
+  giant?: boolean; // se gana venciendo a un jefe gigante
   color?: number;
 }
 
@@ -33,6 +36,8 @@ export const CAPES: CatalogItem[] = [
   { id: 'cape_star', name: 'Capa de estrellas', emoji: '✨', price: 0, star: true, color: 0x1b1f5c },
   { id: 'cape_rainbow', name: 'Capa arcoíris', emoji: '🌈', price: 0, star: true, color: 0xff5ca8 },
   { id: 'cape_galaxy', name: 'Capa de galaxia', emoji: '🌌', price: 0, star: true, color: 0x2b0a4f },
+  // Únicas de los jefes gigantes.
+  ...GIANT_CAPES,
 ];
 
 // Colores de camiseta. El de estrella es dorado.
@@ -66,6 +71,8 @@ export const FURNITURE: CatalogItem[] = [
   { id: 'fest_boat', name: 'Barquita de feria', emoji: '⛵', price: 0, star: true, fest: true },
   { id: 'fest_pumpkin', name: 'Calabaza farol', emoji: '🎃', price: 0, star: true, fest: true },
   { id: 'fest_snowman', name: 'Muñeco de nieve', emoji: '⛄', price: 0, star: true, fest: true },
+  // Trofeos de los jefes gigantes.
+  ...GIANT_TROPHIES,
 ];
 
 // Premio cada 5 estrellas: monedas extra y algo especial.

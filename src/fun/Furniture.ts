@@ -4,6 +4,7 @@ import { profile, saveProfile } from './FunState';
 import { FURNITURE, owned, type CatalogItem } from './catalog';
 import { funButton, funSound, funToast } from './ui';
 import { addContextButton } from '../ui/ContextActions';
+import { giantTrophyModel } from '../bosses/rewards';
 
 // Muebles para decorar la casa: se compran con monedas (o se ganan con estrellas), se ponen
 // delante de ti y los ven todos los jugadores de la partida. Se guardan con el mundo.
@@ -130,7 +131,7 @@ export function buildFurniture(id: string): THREE.Group {
       add(0xd62828, 0, 0.58, 0, 0.52, 0.08, 0.52);
       break;
     default:
-      add(wood, 0, 0, 0, 0.6, 0.6, 0.6);
+      if (!giantTrophyModel(id, add)) add(wood, 0, 0, 0, 0.6, 0.6, 0.6);
   }
   return g;
 }
@@ -324,7 +325,7 @@ export class Furniture {
       const name = document.createElement('b');
       name.textContent = item.name;
       const small = document.createElement('small');
-      small.textContent = n ? `Tienes ${n}` : item.fest ? 'Se gana en las fiestas' : item.star ? 'Se gana con estrellas' : `${item.price} 🪙`;
+      small.textContent = n ? `Tienes ${n}` : item.giant ? 'Se gana venciendo a un gigante' : item.fest ? 'Se gana en las fiestas' : item.star ? 'Se gana con estrellas' : `${item.price} 🪙`;
       card.append(big, name, small);
       if (n > 0) {
         const put = funButton('Poner', 'fun-go', () => this.place(item));

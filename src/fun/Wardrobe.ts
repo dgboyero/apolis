@@ -121,6 +121,9 @@ export class Wardrobe {
           btn.disabled = true;
         } else if (have) {
           btn = funButton('Ponerme', 'fun-go', () => this.wear(slot, item));
+        } else if (item.giant) {
+          btn = funButton('👹 Gigante', 'fun-go', () => {});
+          btn.disabled = true;
         } else if (item.star) {
           btn = funButton('⭐ Estrellas', 'fun-go', () => this.fun.open('stars'));
           btn.classList.add('alt');

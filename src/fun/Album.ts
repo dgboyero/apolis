@@ -1,6 +1,7 @@
 import type { Fun } from './Fun';
 import { profile, saveProfile, petLevel } from './FunState';
 import { funSound, funToast } from './ui';
+import { EXTRA_STICKERS } from '../bosses/rewards';
 
 // Álbum de pegatinas y logros: cada cosa que haces en el juego puede darte una pegatina.
 // Se guarda en el perfil de diversión (apolis.fun), que también va a la nube.
@@ -56,6 +57,7 @@ const STICKERS: Sticker[] = [
   { id: 'exp_visit', emoji: '🌲', name: 'Expedicionario', how: 'Entra en la Expedición por su portal', event: 'expVisit', group: 'Expedición' },
   { id: 'exp_photos', emoji: '📷', name: 'Fotógrafo de la bahía', how: 'Fotografía a los 6 animales de la Expedición', event: 'expPhotos', group: 'Expedición' },
   { id: 'exp_treasures', emoji: '🧭', name: 'Explorador de la bahía', how: 'Encuentra los 5 tesoros de la Expedición', event: 'expTreasures', group: 'Expedición' },
+  ...EXTRA_STICKERS,
 ];
 
 function maxPetLevel(): number {

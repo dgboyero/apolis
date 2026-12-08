@@ -69,6 +69,8 @@ import { mountKidUi } from './ui/KidUi';
 import { mountFamilia } from './familia';
 import { Fun } from './fun/Fun';
 import { Festivals } from './festivals/Festivals';
+import { GiantBosses } from './bosses/GiantBosses';
+import { Museum } from './museum/Museum';
 import { chapterExtras } from './chapters/Chapters';
 import { dimAt } from './world/gen/ChunkGen';
 
@@ -250,7 +252,8 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     structures,
     treasures: new Treasures(ctx, treasureList),
     helpers: new Helpers(ctx, spawnPoints),
-    bosses: new Bosses(ctx, [...spawnPoints, ...currentGens(gameSeed).dims.bossSpawns().map((b) => ({ pos: new THREE.Vector3(b.x, b.y, b.z), kind: 'boss' as const }))]),
+    // Los jefes de las dimensiones son ahora los gigantes cooperativos (src/bosses/).
+    bosses: new Bosses(ctx, spawnPoints),
     family: new Family(ctx),
     crafting: new Crafting(ctx, (block) => hotbar.select(PLACEABLE.indexOf(block))),
     monsters: new Monsters(ctx),
@@ -345,6 +348,9 @@ const minis = new Minis({
 });
 mountMinis(minis);
 setChapterExtras(() => minis.entries().map((m) => [`${m.emoji} ${m.title}`, { kind: 'mini', level: 1, id: m.id }, !m.needsFriends || minis.api.net.active]));
+// Jefes gigantes en equipo (src/bosses/) y museo de la aldea (src/museum/).
+const giants = new GiantBosses({ fun, family: () => game?.family ?? null, canPlay: (): boolean => !blocked() });
+const museum = new Museum({ fun, canPlay: (): boolean => !blocked() });
 // El anfitrión monta su partida antes de mandar el mundo: así el amigo recibe aldea y estructuras
 // aunque se una antes de que el anfitrión pulse Entrar.
 net.beforeSend = () => {
@@ -658,8 +664,9 @@ fun.mathLock = (title, onOk) => {
   return true;
 };
 mapView.extraMarkers.add(() => fun.mapMarkers());
+mapView.extraMarkers.add(() => [...giants.mapMarkers(), ...museum.mapMarkers()]);
 mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest, settings: () => familia.openSettings() });
-const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen || festivals.isOpen);
+const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen || festivals.isOpen || museum.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || dimensions.busy || dimensions.portals.isChoosing || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
 input.onSelect = (i) => {
@@ -672,6 +679,7 @@ input.onBreak = () => {
   const dir = player.lookDir();
   const power = inventory.count('sword') > 0 ? 2 : 1;
   const coinsBefore = inventory.count('coins');
+  if (giants.hitAt(origin, dir)) return;
   if (g.monsters.hitAt(origin, dir) || g.dragon.hitAt(origin, dir) || g.bestiary.hitAt(origin, dir, power)) {
     if (inventory.count('coins') > coinsBefore) fun.event('monster');
     return;
@@ -695,6 +703,7 @@ input.onBreak = () => {
   audio.play('break');
   tutorial?.notify('break');
   inventory.collectBlock(b);
+  museum.onDig(...hit.hit, b);
   g.family.onBlockBroken();
   if (b === Block.DiamondOre) family('diamond');
   else if (RARE_ORES.has(b)) family('ore');
@@ -1019,7 +1028,7 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, barrio, expeditionPortal, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun, festivals, minis,
+  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, barrio, expeditionPortal, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun, festivals, minis, giants, museum,
     map: () => mapView,
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }

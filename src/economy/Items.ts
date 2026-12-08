@@ -2,6 +2,7 @@ import type { GameContext } from '../game/GameContext';
 import type { Inventory, InventoryItem } from '../ui/Inventory';
 import { BLOCKS, type Block } from '../world/blocks';
 import { EXTRA_ITEMS, splitQuality, STARS } from '../granja/items';
+import { MUSEUM_ITEMS } from '../museum/pieces';
 
 export interface ItemInfo {
   id: string;
@@ -52,7 +53,7 @@ export interface ItemStack {
   amount: number;
 }
 
-const catalog = new Map<string, ItemInfo>([...ITEMS, ...EXTRA_ITEMS].map((item) => [item.id, item]));
+const catalog = new Map<string, ItemInfo>([...ITEMS, ...EXTRA_ITEMS, ...MUSEUM_ITEMS].map((item) => [item.id, item]));
 
 export function isKnownBlock(value: number): value is Block {
   return Number.isInteger(value) && Object.prototype.hasOwnProperty.call(BLOCKS, value);

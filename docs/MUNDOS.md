@@ -35,3 +35,10 @@
 - Calidad (Quality.ts): alta en S22 Ultra y S25, media en S23 (modelo por userAgentData o UA, si no por la GPU), baja si va por software. Baja sola un nivel si la media de 3 s queda por debajo de 28 fps. ?expq=high|medium|low la fija para pruebas.
 - Progreso en localStorage apolis.expedition. 5 monedas por foto o tesoro nuevo y 30 al completar todo, pegatinas exp_visit, exp_photos y exp_treasures. Tras completar, la siguiente expedición empieza de cero.
 - Prueba: tests/e2e/suites/expedicion.cjs (con ?debug expone window.__apolisExpedition: info, go, near, lookAt, photo, exit).
+
+## Jefes gigantes y museo (2026-12-08)
+- src/bosses/: un gigante por dimensión y el lunar en el mundo principal (noches de luna llena, día % 4 === 3). Arenas redondas construidas dentro de la base (fun.worldHooks, sites.ts busca sitio llano y libre con la semilla; Islas del Cielo con puente desde la llegada). Los jefes antiguos de las dimensiones (bossSpawns) ya no se pasan a Bosses.
+- GiantBrain.ts (lógica pura, la ejecuta el anfitrión o el jugador solo): fases, ataques con aviso (formas en el suelo), escudos de golpe doble (0,9 s), espalda abierta al distraer, vida que escala con los jugadores. Red por la diversión: estado 't: fun, gb: s' 8 veces por segundo, eventos 'funx gb: ev', golpes del invitado 'funx gb: hit'. Cada cliente comprueba si le pilla el golpe con su posición.
+- Premios a quien haya luchado (golpe o presencia en la arena): monedas, capa única (catalog CAPES, giant) y trofeo para la casa (FURNITURE) la primera vez y pegatina. Mundo: extras.fun.giants { beat, ever } (vuelve al día siguiente).
+- src/museum/: edificio junto a la aldea (base del mundo), salas de minerales, fósiles, peces, pegatinas y trofeos. Donaciones en extras.fun.museum.d, invitado manda 'funx mus: don' y el anfitrión reparte 'mus: set'. Fósiles nuevos (objetos fossil_*) al cavar bajo tierra (museum.onDig desde main).
+- Pruebas: projects/apolis/runs/2026-12-08_0300_claude_jefes-museo (jefes.cjs y net.cjs). ?debug expone giants.debugInfo() y museum.debugInfo().
