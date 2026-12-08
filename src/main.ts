@@ -22,7 +22,7 @@ import { Dim } from './world/gen/ChunkGen';
 import { DimensionMap } from './dims/DimensionMap';
 import { OLD_PLAY_SLOT, loadLocal, markMigrated } from './save/Legacy';
 import { Lobby } from './net/Lobby';
-import { Net, playerName } from './net/Net';
+import { Net, loadPeerJs, playerName } from './net/Net';
 import { RemotePlayers } from './net/RemotePlayers';
 import { EntitySync } from './net/EntitySync';
 import { Flags, mountFlagButtons } from './net/Flags';
@@ -37,8 +37,8 @@ import { Monsters } from './mobs/Monsters';
 import { ZombieDragon } from './mobs/ZombieDragon';
 import { isCapturing } from './mobs/MobSupport';
 import { SeasonEvents } from './events/SeasonEvents';
-import { FightMode } from './fight/FightMode';
-import { EnergyFight } from './fight/EnergyFight';
+import type { FightMode } from './fight/FightMode';
+import type { EnergyFight } from './fight/EnergyFight';
 import { buildSeasonal, SeasonalCharacters } from './seasonal/Seasonal';
 import { Bestiary } from './mobs/Bestiary';
 import { Crops } from './farm2/Crops';
@@ -83,6 +83,9 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 // En móvil basta 1.5: se ve nítido y ahorra mucha batería.
 renderer.setPixelRatio(Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
+// En la versión publicada no se lee el registro de cada shader: esa lectura obliga al móvil a compilar
+// en el acto y da tirones al aparecer modelos nuevos (monstruos, dimensiones).
+if (import.meta.env.PROD) renderer.debug.checkShaderErrors = false;
 document.getElementById('app')!.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -427,8 +430,9 @@ interface FightOpts {
   enemyLevel: 1 | 2 | 3 | 4;
   onWin: () => void;
 }
-const fightMode = new FightMode();
-const energyFight = new EnergyFight();
+// Las luchas se bajan la primera vez que hacen falta (no se usan al arrancar).
+let fightMode: FightMode | null = null;
+let energyFight: EnergyFight | null = null;
 let fighting = false;
 
 const fightBtn = document.createElement('button');
@@ -464,8 +468,8 @@ async function startFight(opts: FightOpts): Promise<void> {
     // Al azar entre lucha clásica y lucha de energía. El nivel 4 (Baltasar) siempre es de energía.
     const level = opts.enemyLevel;
     const result = level === 4 || Math.random() < 0.5
-      ? await energyFight.start({ ...base, enemyLevel: level })
-      : await fightMode.start({ ...base, enemyLevel: level });
+      ? await (energyFight ??= new (await import('./fight/EnergyFight')).EnergyFight()).start({ ...base, enemyLevel: level })
+      : await (fightMode ??= new (await import('./fight/FightMode')).FightMode()).start({ ...base, enemyLevel: level });
     fun.event(`fight:${result}:${opts.enemyName}`);
     if (result === 'win') {
       opts.onWin();
@@ -920,10 +924,25 @@ const clock = new THREE.Clock();
 let nextRetention = 0;
 const lastPos = new THREE.Vector3();
 const flyVel = new THREE.Vector3();
+// Arranque (v0.9.2): con la pantalla de inicio delante no se dibuja nada (no se ve) y el mundo se prepara
+// poco a poco solo cuando ya se sabe cuál es (guardado leído) y la pantalla ya responde.
+let warmAt = -1;
+function startFrame(): void {
+  const now = performance.now();
+  if (warmAt < 0) warmAt = now + 1500;
+  if (loadedSave === undefined || now < warmAt) return;
+  world.prefetch([player.pos], worldMesh.viewRadius, 1);
+  worldMesh.update(player.pos, 2);
+}
 function frame(): void {
   if (inChapter) {
     atmosphere.restore();
     skyEnv.group.visible = false;
+    return;
+  }
+  if (!playing && !startEl.hidden) {
+    clock.getDelta();
+    startFrame();
     return;
   }
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -1045,7 +1064,13 @@ if (new URLSearchParams(location.search).has('prueba')) {
   Object.assign(window, { apolis: { world, player, net, flags, remotePlayers, entitySync, ctx, game: () => game, online: () => online.ready, familia, inventory } });
 }
 
+// PeerJS (partidas por wifi sin cuenta) se prepara cuando el juego ya ha arrancado.
+addEventListener('load', () => { window.setTimeout(() => { void loadPeerJs().catch(() => {}); }, 3000); });
+
 // Instalable (PWA): el service worker guarda el juego para abrirlo sin red tras la primera vez.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
+  // Más tarde que el arranque: la precarga no compite por la red 4G con la entrada al mundo.
+  addEventListener('load', () => {
+    window.setTimeout(() => { navigator.serviceWorker.register('./sw.js').catch(() => {}); }, 12000);
+  });
 }

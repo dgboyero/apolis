@@ -22,6 +22,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Servidor de vista previa sobre dist (hay que compilar antes con npm run build).
 async function startServer(port) {
+  // Si ya responde algo en el puerto es el servidor de otro worktree: se probaría su juego, no el nuestro.
+  const busy = await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false);
+  if (busy) throw new Error(`El puerto ${port} ya lo usa otro servidor: elige otro con APOLIS_PORT`);
   const vite = path.join(ROOT, 'node_modules/vite/bin/vite.js');
   const proc = spawn(process.execPath, [vite, 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: ROOT, stdio: process.env.APOLIS_DEBUG ? 'inherit' : 'ignore' });
   // Si vite se cierra solo (puerto ocupado por otro worktree) se falla: si no, se probaría el juego de otro.

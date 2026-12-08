@@ -49,6 +49,15 @@ function modal(): { root: HTMLDivElement; card: HTMLDivElement; close: () => voi
   return { root, card, close: () => root.remove() };
 }
 
+// Tras el primer dibujo de la página y un respiro: así el arranque no espera a Firebase.
+function afterStart(): Promise<void> {
+  return new Promise((resolve) => {
+    const go = () => window.setTimeout(resolve, 150);
+    if (document.readyState === 'complete') go();
+    else addEventListener('load', go, { once: true });
+  });
+}
+
 export function mountOnline(startEl: HTMLElement, lobby: Lobby, slot: string, hooks: OnlineMainHooks): OnlineHandle {
   if (!firebaseConfig) return { ready: Promise.resolve(null) };
   const config = firebaseConfig;
@@ -104,7 +113,8 @@ export function mountOnline(startEl: HTMLElement, lobby: Lobby, slot: string, ho
     local.addEventListener('click', () => { m.close(); resolve('local'); });
   });
 
-  const ready: Promise<Online | null> = import('./Online').then(({ Online }) => {
+  // Firebase pesa (unos 230 KB comprimidos): se baja y se prepara cuando la pantalla de inicio ya responde.
+  const ready: Promise<Online | null> = afterStart().then(() => import('./Online')).then(({ Online }) => {
     online = new Online(config, slot, {
       ...hooks,
       askConflict,

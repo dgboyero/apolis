@@ -57,4 +57,9 @@ export default defineConfig({
   base: './',
   server: { port: 5173 },
   plugins: [serviceWorker()],
+  build: {
+    // Three.js aparte: cambia poco, así cada versión nueva del juego no obliga a bajarlo otra vez.
+    chunkSizeWarningLimit: 1000,
+    rollupOptions: { output: { manualChunks: (id) => (id.includes('node_modules/three/') ? 'three' : undefined) } },
+  },
 });

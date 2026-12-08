@@ -14,7 +14,6 @@ import { FEST_GAMES, FEST_ORDER, FEST_FURNITURE, TEAM_GAMES, festInfo, type Game
 import { festProfile, saveFest } from './state';
 import { FestDecor, TREE_SLOTS } from './decor';
 import { WorldHunt, type HuntKind } from './hunt';
-import { playHarvestContest, playGiftExchange } from './contests';
 import { injectFestStyles } from './styles';
 import type { FestSfx, MiniGame, MiniOpts, MiniOther, MiniResult } from './mini/types';
 
@@ -296,10 +295,11 @@ export class Festivals {
     this.openLayer();
     const opts = this.miniOpts(seed);
     const inv = this.ctx.inventory;
-    if (g === 'harvest') return playHarvestContest(opts, inv, this.ctx.dayNight.day, '(Con la cesta prestada los jueces son más exigentes.)');
+    // Concursos de pantalla: se bajan al jugarlos (no se usan al arrancar).
+    if (g === 'harvest') return (await import('./contests')).playHarvestContest(opts, inv, this.ctx.dayNight.day, '(Con la cesta prestada los jueces son más exigentes.)');
     if (g === 'gifts') {
       const names = this.deps.fun.deps.remotePlayers.list().map((p) => p.name);
-      return playGiftExchange(opts, inv, names, (to, item) => this.deps.fun.sendEvent({ t: 'funx', fest: 'gift', to, item, from: opts.playerName }));
+      return (await import('./contests')).playGiftExchange(opts, inv, names, (to, item) => this.deps.fun.sendEvent({ t: 'funx', fest: 'gift', to, item, from: opts.playerName }));
     }
     const load = SCREEN_GAMES[g];
     if (!load) return { score: 0, medal: 0, summary: '', quit: true };

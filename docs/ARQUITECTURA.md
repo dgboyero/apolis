@@ -57,3 +57,11 @@ Riesgos: algunas redes móviles bloquean la conexión directa (hace falta un ser
 - Base y diferencia: aldea, estructuras antiguas, temporada y portales de capítulos se construyen entre world.beginBaseline() y endBaseline(), igual en anfitrión e invitado. Solo se guarda y se envía world.exportDiff() (cambios del jugador). Ranura 'mundo1024', las antiguas no se tocan.
 - Aviso global de los listeners de World: y = -1 (antes x < 0, que ahora puede ser una coordenada válida).
 - voxelIndex de src/farming/Farming.ts admite coordenadas negativas y bandas lejanas.
+
+## Rendimiento en móvil (v0.9.2)
+- Medida: `npm run build && npm run test:perf` (tests/perf.cjs, headless 780x360, red Slow 4G de DevTools y CPU x4): arranque, entrada al mundo, tiempo de script por frame y memoria al entrar y salir de capítulos y dimensiones. Los fps absolutos del PC no valen (dibuja por software): comparar el script por frame.
+- Al arrancar solo se baja el juego y three.js (trozo `three` aparte, así cada versión nueva no obliga a bajarlo otra vez). Van aparte con import dinámico: capítulos, modos, luchas, concursos de las fiestas, expedición, PeerJS (se prepara 3 s después de cargar) y Firebase (tras el evento load).
+- Con la pantalla de inicio delante no se dibuja el mundo. Se prepara poco a poco cuando ya se sabe cuál es (guardado leído).
+- Service worker: se registra 12 s después de cargar. Solo precarga los ficheros del build y los de la raíz de public (no public/arte, public/data ni public/expedicion).
+- En producción `renderer.debug.checkShaderErrors = false` (sin lecturas síncronas del registro de shaders).
+- Nada pesado en el arranque: lo que no se usa al entrar va con import dinámico.

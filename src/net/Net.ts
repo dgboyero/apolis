@@ -1,4 +1,4 @@
-import { Peer } from 'peerjs';
+import type { Peer as PeerJs } from 'peerjs';
 import type { ConnLike as DataConnection, PeerFactory, PeerLike } from './Transport';
 import { BLOCKS, type Block } from '../world/blocks';
 import type { World } from '../world/World';
@@ -203,6 +203,14 @@ function backlog(connection: DataConnection): number {
   return (connection.dataChannel?.bufferedAmount ?? 0) + buffered * PEERJS_PACKET;
 }
 
+// PeerJS (partidas sin cuenta, por wifi) se baja aparte tras el arranque: no hace falta para empezar a jugar.
+let PeerCtor: typeof PeerJs | null = null;
+let peerLoad: Promise<void> | null = null;
+export function loadPeerJs(): Promise<void> {
+  peerLoad ??= import('peerjs').then((m) => { PeerCtor = m.Peer; }).catch((error) => { peerLoad = null; throw error; });
+  return peerLoad;
+}
+
 const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
 export class Net {
@@ -231,7 +239,10 @@ export class Net {
   private name = 'Explorador';
   // Cómo se crean las conexiones. Por defecto PeerJS (mismo wifi o redes sin CGNAT).
   // Con la cuenta de Google, src/online pone su transporte propio con relé por Firebase.
-  readonly defaultPeerFactory: PeerFactory = (id) => (id ? new Peer(id, PEER_OPTIONS) : new Peer(PEER_OPTIONS)) as unknown as PeerLike;
+  readonly defaultPeerFactory: PeerFactory = (id) => {
+    if (!PeerCtor) throw new Error(TEXT_TIMEOUT);
+    return (id ? new PeerCtor(id, PEER_OPTIONS) : new PeerCtor(PEER_OPTIONS)) as unknown as PeerLike;
+  };
   peerFactory: PeerFactory = this.defaultPeerFactory;
 
   constructor(
@@ -371,7 +382,14 @@ export class Net {
     if (session) this.stop(session, new Error('La partida se cerró'), false);
   }
 
-  private start(role: Role, code: string, name: string, factory: PeerFactory = this.peerFactory): Promise<void> {
+  private async start(role: Role, code: string, name: string, factory: PeerFactory = this.peerFactory): Promise<void> {
+    if (this.session) throw new Error('Ya tienes una partida abierta');
+    // Sin red ni caché PeerJS no carga: solo vale entonces el transporte de la cuenta (Firebase).
+    await loadPeerJs().catch(() => {});
+    return this.open(role, code, name, factory);
+  }
+
+  private open(role: Role, code: string, name: string, factory: PeerFactory): Promise<void> {
     if (this.session) return Promise.reject(new Error('Ya tienes una partida abierta'));
     this.setName(name);
     return new Promise<void>((resolve, reject) => {
