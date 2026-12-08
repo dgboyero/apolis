@@ -22,12 +22,17 @@ export interface SaveData {
 // Gestiona el guardado local en IndexedDB, el autoguardado y el reinicio de mundo.
 export class SaveGame {
   private dbPromise: Promise<IDBDatabase> | null = null;
-  private saving = false;
+  // Los guardados van en fila: uno que llega mientras otro está en curso espera en vez de perderse.
+  private queue: Promise<void> = Promise.resolve();
 
-  async save(slot: string, data: SaveData): Promise<void> {
-    if (this.saving) return;
-    this.saving = true;
-    try {
+  save(slot: string, data: SaveData): Promise<void> {
+    const run = this.queue.then(() => this.write(slot, data));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private async write(slot: string, data: SaveData): Promise<void> {
+    {
       const db = await this.openDb();
       const record: SaveData = {
         version: 1,
@@ -44,8 +49,6 @@ export class SaveGame {
       });
       // Hora del último guardado en este móvil (la nube la compara con la suya).
       try { localStorage.setItem('apolis.savedAt', String(Date.now())); } catch { /* nada */ }
-    } finally {
-      this.saving = false;
     }
   }
 

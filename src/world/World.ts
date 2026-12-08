@@ -296,6 +296,32 @@ export class World {
     return true;
   }
 
+  // Sustituye todos los cambios de los jugadores por otros sin tocar la base (aldea, estructuras, portales).
+  // Para el invitado que se vuelve a unir al mismo mundo con la partida ya montada.
+  replaceDiff(bytes: Uint8Array, prepare: () => boolean = () => true): boolean {
+    const regions = decodeRegions(bytes);
+    if (!prepare()) return false;
+    if (this.baselineDepth !== 0) throw new Error('La base del mundo está abierta');
+    for (const region of this.regions.values()) {
+      for (const [key, edits] of region.chunks) {
+        const vox = this.chunks.get(key);
+        if (!vox) continue;
+        for (const [index, edit] of edits) {
+          if (edit.base !== undefined) vox[index] = edit.base;
+        }
+      }
+    }
+    for (const id of this.regions.keys()) {
+      const r = this.regions.get(id)!;
+      this.dirty.set(id, { dim: r.dim, rx: r.rx, rz: r.rz });
+    }
+    this.regions.clear();
+    this.installRegions(regions, false);
+    this.lastChunk = undefined;
+    if (regions.length === 0) this.notifyAll();
+    return true;
+  }
+
   importRegion(dim: Dim, rx: number, rz: number, bytes: Uint8Array): void {
     this.installRegions([this.readRegion({ dim, rx, rz, bytes })], false);
   }

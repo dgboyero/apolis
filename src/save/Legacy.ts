@@ -83,10 +83,13 @@ export async function loadLocal(saveGame: SaveGame, slot: string): Promise<SaveD
   if (s) return convertLegacy(s);
   if (slot !== OLD_PLAY_SLOT && migrated()) return null;
   const legacy = await loadLegacy(saveGame);
-  if (slot !== OLD_PLAY_SLOT) markMigrated();
-  if (!legacy) return null;
+  if (!legacy) {
+    if (slot !== OLD_PLAY_SLOT) markMigrated();
+    return null;
+  }
   const converted = convertLegacy(legacy.save);
-  await saveGame.save(slot, converted).catch(() => {});
+  // La marca solo cuando el mundo convertido ya está guardado: si falla, el próximo arranque lo vuelve a convertir.
+  await saveGame.save(slot, converted).then(() => { if (slot !== OLD_PLAY_SLOT) markMigrated(); }).catch(() => {});
   return converted;
 }
 

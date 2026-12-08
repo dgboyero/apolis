@@ -15,6 +15,9 @@ export const RTC_TIMEOUT_MS = 8000;
 // sin esperar a que el servidor note el corte (eso tarda hasta un par de minutos si el móvil se queda sin red).
 export const BEAT_MS = 1500;
 export const STALE_MS = 4000;
+// Invitado ya conectado: más margen y dos comprobaciones seguidas sin latido antes de dar al anfitrión por perdido
+// (pantalla bloqueada un momento, microcortes de datos o el móvil muy cargado).
+const GUEST_STALE_MS = 6500;
 const RELAY_INTERVAL_MS = 100;
 // Lotes solo con mensajes que se pueden perder (posiciones, monstruos, mascotas): como mucho 4 por segundo.
 const RELAY_SLOW_MS = 250;
@@ -183,6 +186,18 @@ export class FireConn extends Emitter implements ConnLike {
           this.startRelay();
         }, o.rtcTimeoutMs ?? RTC_TIMEOUT_MS);
       }
+    }
+    if (this.initiator) {
+      // Invitado: si este móvil pierde la conexión con la base de datos, el servidor borra su nodo de señales
+      // (onDisconnect) y el anfitrión corta esta conexión sin que el invitado se entere. Al volver se corta aquí
+      // también, para que la familia le vuelva a unir (y mande lo construido mientras tanto).
+      let wasOff = false;
+      this.subs.push(onValue(ref(o.db, '.info/connected'), (snap) => {
+        if (snap.val() !== true) { wasOff = true; return; }
+        const cut = wasOff;
+        wasOff = false;
+        if (cut && this.open && !this.closed) this.close();
+      }));
     }
     // Cada lado escucha lo que escribe el otro.
     this.subs.push(onValue(this.theirSig, (snap) => {
@@ -535,13 +550,18 @@ export class FirePeer extends Emitter implements PeerLike {
       // Si este móvil estuvo parado (pestaña en segundo plano o generando zonas al teletransportarse), el latido
       // que ya llegó aún no se ha leído: se da un margen en vez de cortar (antes cortaba partidas sanas).
       let tick = Date.now();
+      let misses = 0;
       const watch = window.setInterval(() => {
         const now = Date.now();
-        if (now - tick > 1500) seen = Math.max(seen, now - STALE_MS / 2);
+        if (now - tick > 1500) seen = Math.max(seen, now - GUEST_STALE_MS / 2);
         tick = now;
-        if (beating && now - seen > STALE_MS) conn?.close();
+        misses = beating && now - seen > GUEST_STALE_MS ? misses + 1 : 0;
+        if (misses >= 2) conn?.close();
       }, 500);
-      this.subs.push(unsub, () => window.clearInterval(watch));
+      // Al volver de segundo plano el latido que ya llegó aún no se ha leído: se cuenta desde ahora.
+      const onVisible = () => { if (document.visibilityState === 'visible') { seen = Date.now(); misses = 0; } };
+      document.addEventListener('visibilitychange', onVisible);
+      this.subs.push(unsub, () => window.clearInterval(watch), () => document.removeEventListener('visibilitychange', onVisible));
     }).catch((error) => this.fail(isPermission(error) ? 'private' : 'network'));
     return proxy;
   }

@@ -40,10 +40,23 @@ export class PendingEdits {
     this.recording = true;
   }
 
-  // Deja de apuntar y olvida lo apuntado (la conexión volvió sin cortar la partida: ya llegó todo).
+  // Deja de apuntar y olvida lo apuntado.
   clear(): void {
     this.recording = false;
     this.edits.clear();
+  }
+
+  // La conexión volvió sin cortar la partida: lo apuntado se vuelve a mandar por si se perdió por el camino
+  // (el anfitrión solo lo aplica si cambia algo). Después se olvida.
+  resend(world: World, send: (x: number, y: number, z: number, b: Block) => void): number {
+    let n = 0;
+    for (const [x, y, z, b] of this.edits.values()) {
+      if (world.get(x, y, z) !== b) continue;
+      send(x, y, z, b);
+      n++;
+    }
+    this.clear();
+    return n;
   }
 
   // Vuelve a poner lo apuntado sobre el mundo recibido: como es un cambio local, la red lo manda a los demás.

@@ -199,6 +199,23 @@ export class GiantBrain {
     return true;
   }
 
+  // Sigue la pelea donde la dejó otro anfitrión (relevo en plena lucha): vida, fase, sitio y escudos.
+  resume(snap: BrainSnapshot, players: number): void {
+    if (snap.mode === 'sleep' || snap.mode === 'down') return;
+    const phase = Math.max(0, Math.min(this.def.phases.length - 1, Math.floor(snap.phase) || 0));
+    this.phaseIndex = phase;
+    this.preparePhase();
+    this.playerCount = Math.min(4, Math.max(1, Math.floor(players) || 1));
+    this.maxHp = snap.maxHp > 0 ? snap.maxHp : this.scaledHp(this.playerCount);
+    this.hp = Math.max(1, Math.min(this.maxHp, snap.hp));
+    this.x = snap.x || 0;
+    this.z = snap.z || 0;
+    this.yaw = snap.yaw || 0;
+    this.shields = [snap.shields[0], snap.shields[1]];
+    if (snap.mode === 'rest') this.enter('rest', Math.max(1, snap.modeLeft));
+    else this.enter('walk');
+  }
+
   reset(): void {
     this.enter('sleep');
     this.x = this.z = this.yaw = 0;

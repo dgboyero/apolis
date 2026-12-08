@@ -365,6 +365,8 @@ net.beforeSend = () => {
 // El invitado genera el mundo con esta semilla y solo recibe la diferencia.
 net.getBaseSeed = () => gameSeed;
 net.resetWorld = (seed) => world.reset(seed, gensFor(seed));
+// Invitado que se vuelve a unir con la partida montada: la base del mundo (aldea, portales) se conserva.
+net.keepBaseline = () => !!game && playing;
 // Dimensiones por portal (v0.9): viajar es ir a otra banda del mismo mundo.
 const dimensions = new DimensionManager(ctx, { worlds: () => currentGens(gameSeed).dims, scope: () => `${isGuest ? 'guest' : 'local'}:${gameSeed}` });
 const atmosphere = new DimensionAtmosphere(scene, hemi, sun, clouds.mesh);
@@ -898,7 +900,7 @@ void online.ready.then((svc) => {
 // Mundo de la familia (v0.8.5, src/familia/): con la cuenta se entra solo en el mundo compartido. Y Ajustes.
 const familia = mountFamilia({
   net, lobby, startEl, online: online.ready, world, player, inventory, flags, dayNight,
-  game: () => game, collect, playing: () => playing, spawn, say: (text) => health.say(text),
+  game: () => game, collect, playing: () => playing, calm: () => !blocked(), spawn, say: (text) => health.say(text),
   useSave: async (s) => {
     await savedGame;
     applySave(s);

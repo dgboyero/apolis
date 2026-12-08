@@ -320,7 +320,11 @@ export class GiantBosses {
       if (p && inside(p.x, p.y, p.z)) fighters.push({ id, x: p.x - site.x, z: p.z - site.z });
     }
     if (!near && !fighters.length && !g.brain?.awake) return;
-    if (!g.brain) g.brain = new GiantBrain(g.info.def, (this.ctx.world.seed ^ (GIANT_IDS.indexOf(g.id) * 7919)) >>> 0);
+    if (!g.brain) {
+      g.brain = new GiantBrain(g.info.def, (this.ctx.world.seed ^ (GIANT_IDS.indexOf(g.id) * 7919)) >>> 0);
+      // Relevo del anfitrión en plena pelea: se sigue desde lo último que mandó el anterior.
+      if (g.snapAt && performance.now() - g.snapAt < 30000) g.brain.resume(g.snap, g.realCount);
+    }
     const brain = g.brain;
     if (g.snap.mode === 'down' && giantRecord.beat.get(g.id) !== this.ctx.dayNight.day) {
       brain.reset();
@@ -411,6 +415,8 @@ export class GiantBosses {
       g.targetTok = typeof m.tg === 'string' ? m.tg : '';
       if (typeof m.n === 'number') g.realCount = Math.max(1, Math.min(4, Math.floor(m.n)));
       g.snapAt = performance.now();
+      // Con anfitrión manda su cerebro: el propio (de un relevo anterior) ya no vale.
+      g.brain = null;
       g.helperRemote = Array.isArray(m.h) ? { x: Number(m.h[0]), z: Number(m.h[1]) } : null;
     } else if (m.gb === 'ev' && m.ev && typeof m.ev === 'object') {
       this.apply(g, m.ev as NetEvent);

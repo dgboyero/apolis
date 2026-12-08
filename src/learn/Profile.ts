@@ -19,6 +19,13 @@ export interface LearnProfile {
   daily: { last: string; streak: number };
   bestTimed: number;
   doors: string[]; // candados de mazmorra ya abiertos (por posición)
+  recent?: boolean[]; // últimos 5 resultados (true = acierto a la primera)
+}
+
+// Techo de nivel por curso: el nivel de entrada del curso más 3 (4.º hasta 8, 5.º hasta 10).
+export function levelCap(p: Pick<LearnProfile, 'grade'>): number {
+  const g = GRADES.find((x) => x.grade === p.grade);
+  return g ? Math.min(MAX_LEVEL, g.level + 3) : MAX_LEVEL;
 }
 
 export interface Medal { id: string; name: string; emoji: string }
@@ -84,17 +91,19 @@ export function setGrade(p: LearnProfile, grade: number): void {
 export interface AnswerEffect { levelUp: boolean; levelDown: boolean; medals: Medal[] }
 
 // Registra un problema terminado. firstTry: acertado a la primera.
-// Sube de nivel con 3 aciertos seguidos y baja con 2 fallos seguidos (sin bajar del curso menos 2).
+// Sube de nivel con 3 aciertos seguidos (sin pasar del techo del curso) y baja con 2 fallos seguidos
+// o 3 fallos de los últimos 5 (sin bajar del curso menos 2).
 export function record(p: LearnProfile, topic: Topic, firstTry: boolean): AnswerEffect {
   const s = p.topics[topic] ?? { ok: 0, fail: 0 };
   p.tries++;
+  p.recent = [...(p.recent ?? []), firstTry].slice(-5);
   const effect: AnswerEffect = { levelUp: false, levelDown: false, medals: [] };
   if (firstTry) {
     s.ok++;
     p.total++;
     p.rightRow++;
     p.wrongRow = 0;
-    if (p.rightRow >= 3 && p.level < MAX_LEVEL) {
+    if (p.rightRow >= 3 && p.level < levelCap(p)) {
       p.level++;
       p.rightRow = 0;
       effect.levelUp = true;
@@ -104,9 +113,11 @@ export function record(p: LearnProfile, topic: Topic, firstTry: boolean): Answer
     p.wrongRow++;
     p.rightRow = 0;
     const floor = Math.max(MIN_LEVEL, (GRADES.find((g) => g.grade === p.grade)?.level ?? 3) - 2);
-    if (p.wrongRow >= 2 && p.level > floor) {
+    const misses = p.recent.filter((ok) => !ok).length;
+    if ((p.wrongRow >= 2 || misses >= 3) && p.level > floor) {
       p.level--;
       p.wrongRow = 0;
+      p.recent = [];
       effect.levelDown = true;
     }
   }

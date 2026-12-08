@@ -2,7 +2,7 @@ import type { Peer as PeerJs } from 'peerjs';
 import type { ConnLike as DataConnection, PeerFactory, PeerLike } from './Transport';
 import { BLOCKS, type Block } from '../world/blocks';
 import type { World } from '../world/World';
-import { MAX_WORLD_BYTES, packWorld, unpackWorld } from '../world/WorldDiff';
+import { MAX_WORLD_BYTES, packWorld, unpack } from '../world/WorldDiff';
 import { inDimBounds } from '../world/gen/ChunkGen';
 
 // Versión del protocolo del mundo (v0.9: mundo por zonas, viaja solo la diferencia).
@@ -124,6 +124,8 @@ interface Link {
   size: number;
   color: number;
   name: string | null;
+  // Invitado: lo que llega tras el saludo mientras se monta el mundo (bloques, cofres, banderas). Se aplica al final.
+  early: Record<string, unknown>[];
 }
 
 interface Pending {
@@ -223,6 +225,9 @@ export class Net {
   getBaseSeed: (() => number) | null = null;
   // main pone aquí cómo rehacer el mundo con otra semilla (generadores de v0.9).
   resetWorld: ((seed: number) => void) | null = null;
+  // main: verdadero si la partida ya está montada. Al volver a unirse con la misma semilla no se vacía el mundo
+  // (la aldea y las estructuras solo se construyen una vez): se cambian solo los cambios de los jugadores.
+  keepBaseline: (() => boolean) | null = null;
   // Invitado: datos extra recibidos del anfitrión.
   hostMeta: unknown = null;
   // Mensajes de juego recibidos (from es el id del jugador que lo manda, en el invitado siempre el anfitrión).
@@ -278,6 +283,13 @@ export class Net {
     const session = this.session;
     if (!session || session.role !== 'host') return [];
     return Array.from(session.links, ([id, link]) => (link.active ? id : '')).filter(Boolean);
+  }
+
+  // Vuelve a mandar un bloque ya puesto (lo construido durante un corte que no llegó a los demás).
+  resendBlock(x: number, y: number, z: number, b: Block): void {
+    const session = this.session;
+    if (!session || session.pending || !this.world.inBounds(x, y, z)) return;
+    this.broadcast(session, { t: 'block', x, y, z, b });
   }
 
   // Manda un mensaje de juego a un jugador concreto o a todos.
@@ -518,7 +530,7 @@ export class Net {
   private attach(session: Session, connection: DataConnection): void {
     const link: Link = {
       connection, active: false, sending: false, queue: [], timer: 0, snapshot: null,
-      size: 0, color: session.role === 'host' ? this.freeColor(session) : 0, name: null,
+      size: 0, color: session.role === 'host' ? this.freeColor(session) : 0, name: null, early: [],
     };
     session.links.set(connection.peer, link);
     connection.on('close', () => this.drop(session, link));
@@ -598,6 +610,10 @@ export class Net {
       if (session.role !== 'guest') return;
       if (message.t === 'welcome') this.receiveWelcome(session, link, message);
       else if (message.t === 'world') this.receiveWorld(session, link, message);
+      // Lo que manda el anfitrión detrás del último trozo llega mientras se descomprime: se guarda para después.
+      else if (link.size > 0 && typeof message.t === 'string' && !DROPPABLE.has(message.t) && link.early.length < 5000) {
+        link.early.push(message);
+      }
       return;
     }
 
@@ -645,6 +661,7 @@ export class Net {
     this.hostMeta = message.m ?? null;
     link.size = z;
     link.snapshot = null;
+    link.early = [];
     // Las banderas de tu mundo no valen en el de tu amigo: llegarán las suyas.
     this.flags?.clear();
     this.arm(session, STALL_TIMEOUT_MS);
@@ -682,8 +699,13 @@ export class Net {
     this.onProgress?.('Construyendo el mundo…', 100);
     try {
       // Genera la semilla del anfitrión y aplica su diferencia (se valida antes de instalarla).
-      const ok = await unpackWorld(this.world, snapshot.data, () => {
-        if (this.session !== session || session.links.get(link.connection.peer) !== link) return false;
+      if (snapshot.data.byteLength > MAX_WORLD_BYTES) throw new Error('El mundo supera el tamaño permitido');
+      const raw = await unpack(snapshot.data, MAX_WORLD_BYTES);
+      const alive = () => this.session === session && session.links.get(link.connection.peer) === link;
+      // Mismo mundo con la partida ya montada (reenganche tras perder al anfitrión): se conserva la base.
+      const keep = snapshot.seed === this.world.seed && !!this.keepBaseline?.();
+      const ok = keep ? this.world.replaceDiff(raw, alive) : this.world.importDiff(raw, () => {
+        if (!alive()) return false;
         if (this.resetWorld) this.resetWorld(snapshot.seed);
         else this.world.reset(snapshot.seed);
         return true;
@@ -696,6 +718,9 @@ export class Net {
     this.roomSeed = snapshot.seed;
     link.active = true;
     this.ready(session);
+    const early = link.early;
+    link.early = [];
+    for (const message of early) this.receive(session, link, message);
   }
 
   private ready(session: Session): void {
@@ -708,7 +733,8 @@ export class Net {
       if (this.session !== session) return;
       const pose = this.getPose();
       if (pose) {
-        this.broadcast(session, { ...pose, t: 'pos', id: session.peer.id, name: session.name, c: session.color });
+        // t va delante: el relé reconoce así las posiciones propias repetidas en un lote.
+        this.broadcast(session, { t: 'pos', id: session.peer.id, ...pose, name: session.name, c: session.color });
       }
     }, POSITION_INTERVAL_MS);
     pending.resolve();

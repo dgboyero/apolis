@@ -4,7 +4,7 @@ import { addContextButton } from '../ui/ContextActions';
 import { Block } from '../world/blocks';
 import { MathPad, button, el, type SessionOpts } from './MathPad';
 import { TOPICS, changeProblem, makeProblem, topicsFor, type Topic } from './Problems';
-import { MEDALS, award, completeDaily, dailyDone, loadProfile, saveProfile, type LearnProfile } from './Profile';
+import { MEDALS, levelCap, award, completeDaily, dailyDone, loadProfile, saveProfile, type LearnProfile } from './Profile';
 
 // Retos de mates metidos en el juego (v0.8): cofres con candado, puertas de mazmorra, retos de David y Juncal,
 // tablón de la aldea, descuento en la tienda, reto del día con racha y la Academia del libro de capítulos.
@@ -148,7 +148,8 @@ export class Learning {
       title: '🔐 Candado mágico',
       intro: `La puerta de ${what} tiene un candado mágico con 3 retos.`,
       count: 3,
-      make: (level) => makeProblem(level + 1),
+      // Un nivel más que el del niño, salvo si ya está en el techo de su curso.
+      make: (level) => makeProblem(Math.min(level + 1, Math.max(level, levelCap(loadProfile())))),
       finish: (_r, prof) => {
         prof.doors.push(placeId(key, p));
         prof.gems += 2;

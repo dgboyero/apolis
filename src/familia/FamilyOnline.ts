@@ -3,7 +3,7 @@ import {
   type DocumentReference, type Firestore,
 } from 'firebase/firestore';
 import {
-  get, onDisconnect, onValue, ref, remove, serverTimestamp, set, type Database, type Unsubscribe,
+  get, onDisconnect, onValue, ref, remove, runTransaction as rtdbTransaction, serverTimestamp, set, type Database, type Unsubscribe,
 } from 'firebase/database';
 import { decodeSave, encodeSave, type Online } from '../online/Online';
 import { STALE_MS } from '../online/FirePeer';
@@ -33,8 +33,14 @@ const SAVE_MS = 2 * 60 * 1000;
 const FIRST_SAVE_MS = 15 * 1000;
 const HANDOVER_MS = 25 * 1000;
 const ENTER_TIMEOUT_MS = 60 * 1000;
+// Invitado que no consigue volver a la partida tras perder al anfitrión: pasado este tiempo recarga y entra de nuevo.
+const REJOIN_RELOAD_MS = 75 * 1000;
+// Si no se pudo entrar, se vuelve a intentar solo pasado este tiempo (mientras siga en la pantalla de inicio).
+const ENTER_RETRY_MS = 30 * 1000;
 export const OFF_KEY = 'apolis.familia.off';
 const NOTICE_KEY = 'apolis.familia.notice';
+// Inventario guardado en la sesión del navegador antes de recargar (por si no llegó a subirse a la nube).
+const INV_KEY = 'apolis.familia.inv';
 
 interface WorldMeta {
   v: number;
@@ -44,6 +50,9 @@ interface WorldMeta {
   parts: number;
   size: number;
   by: string;
+  // Sube en cada escritura. Un anfitrión solo escribe si la nube sigue en la que él cargó o escribió:
+  // así un anfitrión antiguo que despierta no pisa lo que guardó el que le relevó.
+  rev?: number;
 }
 
 interface Personal {
@@ -55,7 +64,11 @@ interface Personal {
   t?: number;
 }
 
-class Stale extends Error {}
+class Stale extends Error {
+  constructor(message: string, readonly cur: WorldMeta | null = null) {
+    super(message);
+  }
+}
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
@@ -119,20 +132,25 @@ class FamilyCloud {
     return { meta, bytes: await this.readParts(this.worldRef, meta.parts, meta.size) };
   }
 
-  // Escribe el mundo solo si la época de la nube es la esperada (si alguien lo reinició, no se pisa).
-  async writeWorld(bytes: Uint8Array, expect: number, epoch: number, seed: number, by: string): Promise<void> {
+  // Escribe el mundo solo si la época de la nube es la esperada (si alguien lo reinició, no se pisa) y, con rev,
+  // si nadie más ha guardado desde la última lectura o escritura de este móvil. Devuelve la rev nueva.
+  async writeWorld(bytes: Uint8Array, expect: number, epoch: number, seed: number, by: string, rev: number | null): Promise<number> {
     const worldRef = this.worldRef;
+    let next = 0;
     await runTransaction(this.fs, async (tx) => {
       const cur = (await tx.get(worldRef)).data() as WorldMeta | undefined;
-      if ((cur?.epoch ?? 0) !== expect) throw new Stale('Época distinta');
+      if ((cur?.epoch ?? 0) !== expect) throw new Stale('Época distinta', cur ?? null);
+      if (rev !== null && (cur?.rev ?? 0) !== rev) throw new Stale('Otro anfitrión guardó', cur ?? null);
+      next = (cur?.rev ?? 0) + 1;
       const parts = Math.max(1, Math.ceil(bytes.length / PART_BYTES));
       for (let i = 0; i < parts; i++) {
         tx.set(doc(worldRef, 'parts', String(i)), { b: Bytes.fromUint8Array(bytes.slice(i * PART_BYTES, (i + 1) * PART_BYTES)) });
       }
       for (let i = parts; i < (cur?.parts ?? 0); i++) tx.delete(doc(worldRef, 'parts', String(i)));
-      const meta: WorldMeta = { v: 1, epoch, seed, updatedAt: Date.now(), parts, size: bytes.length, by };
+      const meta: WorldMeta = { v: 1, epoch, seed, updatedAt: Date.now(), parts, size: bytes.length, by, rev: next };
       tx.set(worldRef, meta);
     });
+    return next;
   }
 
   async listBackups(): Promise<Array<BackupInfo & { parts: number }>> {
@@ -201,6 +219,14 @@ export class FamilySession implements FamilyApi {
   private readonly uid: string;
   private readonly cloud: FamilyCloud;
   private epoch = 0;
+  // Revisión del mundo en la nube que cargó o escribió este móvil (ver WorldMeta.rev).
+  private rev = 0;
+  // Ya se ha cargado el mundo de la familia en la partida (useSave): si no se llega a entrar, se recarga.
+  private worldApplied = false;
+  // El perfil de la nube (inventario) se leyó bien. Sin eso no se sube el inventario (pisaría el bueno).
+  private personalOk = false;
+  // Anfitrión por relevo sin recargar: lo de la nube que no lleva la memoria del invitado (granja, animales...).
+  private promotedBase: SaveData | null = null;
   private hostUid: string | null = null;
   private lostHost: string | null = null;
   private room = ROOMS[0];
@@ -213,6 +239,8 @@ export class FamilySession implements FamilyApi {
   private subs: Unsubscribe[] = [];
   private timers: number[] = [];
   private rejoining = false;
+  // Los avisos de la base de datos (presencia, reinicio, hora del servidor) se ponen una sola vez.
+  private listening = false;
   private resetSeen: unknown = undefined;
   // Anfitrión por relevo sin recargar: su partida se montó como invitado, así que al guardar se parte de
   // lo de la nube y se pone encima lo de la memoria (bloques, cofres, banderas y hora), como hace un invitado.
@@ -263,17 +291,33 @@ export class FamilySession implements FamilyApi {
     // En un relevo no se espera a los ajustes de la nube.
     if (handover) void this.pullPrefs().catch(() => {});
     else await this.pullPrefs().catch(() => {});
-    this.registerMember();
-    this.watchReset();
-    this.subs.push(onValue(ref(this.db, '.info/serverTimeOffset'), (snap) => { this.serverOffset = Number(snap.val()) || 0; }));
+    if (!this.listening) {
+      this.listening = true;
+      this.registerMember();
+      this.watchReset();
+      this.subs.push(onValue(ref(this.db, '.info/serverTimeOffset'), (snap) => { this.serverOffset = Number(snap.val()) || 0; }));
+    }
     // Si dos entran a la vez, se dan un momento para verse (gana el uid menor). En un relevo no hace falta.
     if (!handover) await sleep(1500);
     const role = await this.elect(false);
     if (!role) {
+      if (this.leaving) return;
+      if (this.worldApplied) {
+        // El mundo de la familia ya está en memoria: si se libera la pantalla, se guardaría encima del mundo del móvil.
+        try { sessionStorage.setItem(OFF_KEY, '1'); } catch { /* nada */ }
+        this.reloadWith('No se pudo entrar en el mundo de la familia. Juega en tu mundo de este móvil', 1500);
+        return;
+      }
       this.engaged = false;
       this.role = 'off';
       void remove(ref(this.db, `family/members/${this.uid}`)).catch(() => {});
       this.ui.free('No se pudo entrar en el mundo de la familia. Juega en tu mundo de este móvil');
+      // Se vuelve a intentar solo si el niño sigue en la pantalla de inicio (no ha empezado su mundo del móvil).
+      window.setTimeout(() => {
+        let off = false;
+        try { off = sessionStorage.getItem(OFF_KEY) === '1'; } catch { /* nada */ }
+        if (this.role === 'off' && !off && !this.deps.playing() && !this.leaving) void this.begin();
+      }, ENTER_RETRY_MS);
       return;
     }
     this.deps.lobby.enter();
@@ -315,8 +359,10 @@ export class FamilySession implements FamilyApi {
     }
     if (!was) {
       this.clearTimer = window.setTimeout(() => {
-        if (!this.rejoining && !this.leaving && this.connected && (this.deps.net.isHost || this.deps.net.isGuest)) this.pending.clear();
-      }, 8000);
+        if (!this.rejoining && !this.leaving && this.connected && (this.deps.net.isHost || this.deps.net.isGuest)) {
+          this.pending.resend(this.deps.world, (x, y, z, b) => this.deps.net.resendBlock(x, y, z, b));
+        }
+      }, 3000);
     }
   }
 
@@ -373,6 +419,10 @@ export class FamilySession implements FamilyApi {
 
   private reloadWith(text: string, ms: number): void {
     this.leaving = true;
+    // El inventario viaja también por la sesión del navegador: si la nube no llegó a guardarlo, no se pierde.
+    if (this.personalOk && (this.role === 'host' || this.role === 'guest' || this.rejoining)) {
+      try { sessionStorage.setItem(INV_KEY, JSON.stringify({ t: Date.now(), inv: JSON.stringify(this.deps.inventory.serialize()) })); } catch { /* nada */ }
+    }
     this.deps.say(text);
     this.ui.busy(text);
     try { sessionStorage.setItem(NOTICE_KEY, text); } catch { /* nada */ }
@@ -395,6 +445,14 @@ export class FamilySession implements FamilyApi {
     for (;;) {
       if (this.leaving) return null;
       if (!playing && Date.now() - start > ENTER_TIMEOUT_MS) return null;
+      if (playing && Date.now() - start > REJOIN_RELOAD_MS) {
+        // Atascado sin poder volver (salas o conexiones que no responden): se recarga y se entra de nuevo.
+        console.warn('Familia: no se pudo volver a la partida, se recarga');
+        this.pending.stash();
+        await Promise.race([this.savePersonal(), sleep(2500)]);
+        this.reloadWith('🏡 Volviendo al mundo de la familia…', 300);
+        return null;
+      }
       let hosts: HostNode[] = [];
       let members: Record<string, unknown> = {};
       let handover: { uid?: string; t?: number } | null = null;
@@ -422,8 +480,16 @@ export class FamilySession implements FamilyApi {
         this.role = 'guest';
         this.room = ROOMS[live];
         this.hostUid = host.uid!;
-        const meta = await this.cloud.meta().catch(() => null);
-        this.epoch = meta?.epoch ?? 0;
+        // La época hace falta para guardar si luego este móvil releva al anfitrión: se reintenta.
+        for (let i = 0; i < 3; i++) {
+          const meta = await this.cloud.meta().catch(() => undefined);
+          if (meta !== undefined) {
+            this.epoch = meta?.epoch ?? 0;
+            this.rev = meta?.rev ?? 0;
+            break;
+          }
+          await sleep(1000);
+        }
         return 'guest';
       }
       const ho = handover?.uid && Date.now() - (handover.t ?? 0) < HANDOVER_MS ? handover.uid : null;
@@ -439,7 +505,9 @@ export class FamilySession implements FamilyApi {
         continue;
       }
       // Sala libre: sin anfitrión o la mía de antes.
-      const free = hosts.findIndex((h) => !h?.uid || h.uid === this.uid);
+      let free = hosts.findIndex((h) => !h?.uid || h.uid === this.uid);
+      // Las dos salas ocupadas por anfitriones que ya no laten (cortes que el servidor aún no ha notado): se libera una.
+      if (free < 0) free = await this.freeStaleRoom(hosts, members);
       if (free < 0) {
         await this.waitHost(2000);
         continue;
@@ -467,6 +535,27 @@ export class FamilySession implements FamilyApi {
       this.watchMyRoom();
       return 'host';
     }
+  }
+
+  // Libera una sala cuyo anfitrión lleva mucho sin latir (o no late y ya no está). Devuelve su índice o -1.
+  private async freeStaleRoom(hosts: HostNode[], members: Record<string, unknown>): Promise<number> {
+    const now = Date.now() + this.serverOffset;
+    for (let i = 0; i < ROOMS.length; i++) {
+      const h = hosts[i];
+      if (!h?.uid) continue;
+      const stale = typeof h.b === 'number' ? now - h.b > 3 * STALE_MS : !members[h.uid];
+      if (!stale) continue;
+      try {
+        const res = await rtdbTransaction(ref(this.db, `rooms/${ROOMS[i]}/host`), (cur: HostNode) => {
+          if (!cur?.uid) return null;
+          return cur.uid === h.uid && cur.b === h.b ? null : undefined;
+        });
+        if (res.committed) return i;
+      } catch (error) {
+        console.warn('Familia: liberar sala', error);
+      }
+    }
+    return -1;
   }
 
   // Espera a que aparezca un anfitrión que late en alguna sala. Devuelve si apareció.
@@ -498,7 +587,7 @@ export class FamilySession implements FamilyApi {
       const fresh = freshWorld();
       const bytes = await encodeSave(fresh);
       try {
-        await this.cloud.writeWorld(bytes, 0, 1, fresh.seed, this.nick());
+        await this.cloud.writeWorld(bytes, 0, 1, fresh.seed, this.nick(), null);
       } catch (error) {
         if (!(error instanceof Stale)) throw error;
       }
@@ -507,6 +596,7 @@ export class FamilySession implements FamilyApi {
     }
     const save = await decodeSave(cur.bytes);
     this.epoch = cur.meta.epoch;
+    this.rev = cur.meta.rev ?? 0;
     this.loadedBytes = cur.bytes;
     this.lastWorldHash = hash(cur.bytes);
     // Relevo: lo que este móvil tenía en memoria (bloques, cofres, banderas y hora) va encima de lo de la nube.
@@ -520,6 +610,7 @@ export class FamilySession implements FamilyApi {
         this.lastWorldHash = -1;
       }
     }
+    this.worldApplied = true;
     await this.deps.useSave(save);
   }
 
@@ -527,10 +618,22 @@ export class FamilySession implements FamilyApi {
   // otra sala (le dieron por perdido, por ejemplo con la app en segundo plano), recarga sin pisar su mundo.
   private watchMyRoom(): void {
     let first = true;
-    this.subs.push(onValue(ref(this.db, `rooms/${this.room}/host`), (snap) => {
+    let grace = 0;
+    const room = ref(this.db, `rooms/${this.room}/host`);
+    this.subs.push(onValue(room, (snap) => {
       const v = snap.val() as { uid?: string } | null;
       if (first) { first = false; if (v?.uid === this.uid) return; }
-      if (this.role === 'host' && v?.uid !== this.uid && !this.leaving) void this.onLost('host');
+      window.clearTimeout(grace);
+      if (this.role !== 'host' || v?.uid === this.uid || this.leaving) return;
+      if (v?.uid) { void this.onLost('host'); return; }
+      // Sala vacía: tras un corte propio el servidor la borró y FirePeer la vuelve a reservar al reconectar.
+      // Solo se da por perdida si sigue sin ser suya pasado un rato.
+      grace = window.setTimeout(() => {
+        void get(room).then((s) => {
+          const now = s.val() as { uid?: string } | null;
+          if (this.role === 'host' && now?.uid !== this.uid && !this.leaving) void this.onLost('host');
+        }).catch(() => {});
+      }, 6000);
     }));
     for (const r of ROOMS) {
       if (r === this.room) continue;
@@ -538,6 +641,9 @@ export class FamilySession implements FamilyApi {
         const v = snap.val() as HostNode;
         if (this.role !== 'host' || this.leaving || !v?.uid || v.uid === this.uid || typeof v.b !== 'number') return;
         if (Date.now() + this.serverOffset - v.b >= STALE_MS) return;
+        // Dos anfitriones vivos a la vez (uno se paró unos segundos y le relevaron): solo cede el de uid mayor.
+        // Si cedieran los dos, recargarían los dos y la familia se quedaría sin anfitrión un buen rato.
+        if (v.uid > this.uid) return;
         this.frozen = true;
         this.deps.net.close();
         void this.backAsGuest();
@@ -557,9 +663,20 @@ export class FamilySession implements FamilyApi {
       notice = sessionStorage.getItem(NOTICE_KEY) ?? '';
       sessionStorage.removeItem(NOTICE_KEY);
     } catch { /* nada */ }
-    const p = await this.cloud.loadPersonal().catch(() => null);
-    if (p?.inv) {
-      try { this.deps.inventory.deserialize(JSON.parse(p.inv)); } catch { /* nada */ }
+    // «No hay perfil» no es lo mismo que «no se pudo leer»: sin lectura buena no se sube el inventario.
+    const read = await this.readPersonal(3);
+    const p = read.ok ? read.p : null;
+    if (read.ok) this.personalOk = true;
+    else this.retryPersonal();
+    let inv = p?.inv;
+    try {
+      const raw = sessionStorage.getItem(INV_KEY);
+      sessionStorage.removeItem(INV_KEY);
+      const st = raw ? JSON.parse(raw) as { t?: number; inv?: string } : null;
+      if (read.ok && st?.inv && Date.now() - (st.t ?? 0) < 5 * 60 * 1000 && (st.t ?? 0) > (p?.t ?? 0)) inv = st.inv;
+    } catch { /* nada */ }
+    if (inv) {
+      try { this.deps.inventory.deserialize(JSON.parse(inv)); } catch { /* nada */ }
     }
     const pos = p?.pos;
     if (pos && p?.epoch === this.epoch && [pos.x, pos.y, pos.z].every(Number.isFinite) && Math.abs(pos.x) < 4096 && Math.abs(pos.z) < 4096) {
@@ -578,9 +695,39 @@ export class FamilySession implements FamilyApi {
     if (this.role === 'host') void this.dailyBackup().catch((e) => console.warn('Copia del día', e));
   }
 
+  private async readPersonal(tries: number): Promise<{ ok: boolean; p: Personal | null }> {
+    for (let i = 0; i < tries; i++) {
+      try {
+        return { ok: true, p: await this.cloud.loadPersonal() };
+      } catch (error) {
+        console.warn('Familia: leer perfil', error);
+        if (i + 1 < tries) await sleep(1500);
+      }
+    }
+    return { ok: false, p: null };
+  }
+
+  // Sigue intentando leer el perfil cada 20 s. Cuando lo consigue pone el inventario de la nube (el bueno).
+  private retryPersonal(): void {
+    const timer = window.setInterval(() => {
+      if (this.leaving || this.personalOk) { window.clearInterval(timer); return; }
+      void this.readPersonal(1).then(({ ok, p }) => {
+        if (!ok || this.personalOk) return;
+        this.personalOk = true;
+        window.clearInterval(timer);
+        if (p?.inv) {
+          try { this.deps.inventory.deserialize(JSON.parse(p.inv)); } catch { /* nada */ }
+        }
+      });
+    }, 20000);
+  }
+
   private startTimers(): void {
     if (this.timers.length) return;
-    this.timers.push(window.setInterval(() => { void this.saveWorld(); void this.savePersonal(); }, SAVE_MS));
+    this.timers.push(window.setInterval(() => {
+      void this.saveWorld().then(() => this.maybeFullHost());
+      void this.savePersonal();
+    }, SAVE_MS));
     this.timers.push(window.setTimeout(() => void this.saveWorld(), FIRST_SAVE_MS));
     const flush = () => { void this.saveWorld(); void this.savePersonal(); };
     addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
@@ -614,9 +761,17 @@ export class FamilySession implements FamilyApi {
     }
     if (this.role !== 'guest' && this.role !== 'host') return null;
     // Invitado (o anfitrión por relevo sin recargar): lo del anfitrión en la nube con los bloques, cofres, banderas y hora que tiene en memoria.
-    const cur = await this.cloud.loadWorld();
-    if (!cur) return null;
-    const s = await decodeSave(cur.bytes);
+    // El anfitrión por relevo lee la nube una sola vez (no en cada guardado).
+    let s: SaveData;
+    if (this.role === 'host') {
+      const base = this.promotedBase ?? await this.loadPromotedBase();
+      if (!base) return null;
+      s = { ...base, extras: { ...base.extras } };
+    } else {
+      const cur = await this.cloud.loadWorld();
+      if (!cur) return null;
+      s = await decodeSave(cur.bytes);
+    }
     if (s.seed !== this.deps.world.seed) return s;
     s.world = this.deps.world.exportDiff();
     const chests = this.deps.game()?.crafting.chests.serialize();
@@ -625,7 +780,25 @@ export class FamilySession implements FamilyApi {
     return s;
   }
 
-  private async saveWorld(force = false): Promise<void> {
+  // Anfitrión por relevo: lo de la nube que la memoria del invitado no tiene. Su época y rev valen para guardar.
+  private async loadPromotedBase(): Promise<SaveData | null> {
+    for (let i = 0; i < 3 && !this.promotedBase; i++) {
+      try {
+        const cur = await this.cloud.loadWorld();
+        if (!cur) return null;
+        const save = await decodeSave(cur.bytes);
+        this.epoch = cur.meta.epoch;
+        this.rev = cur.meta.rev ?? 0;
+        this.promotedBase = save;
+      } catch (error) {
+        console.warn('Familia: leer mundo en el relevo', error);
+        await sleep(1500);
+      }
+    }
+    return this.promotedBase;
+  }
+
+  private async saveWorld(force = false, retry = true): Promise<void> {
     if (this.role !== 'host' || this.frozen) return;
     try {
       const s = await this.snapshot();
@@ -633,13 +806,53 @@ export class FamilySession implements FamilyApi {
       const bytes = await encodeSave(s);
       const h = hash(bytes);
       if (h === this.lastWorldHash && !force) return;
-      await this.cloud.writeWorld(bytes, this.epoch, this.epoch, s.seed, this.nick());
+      this.rev = await this.cloud.writeWorld(bytes, this.epoch, this.epoch, s.seed, this.nick(), this.rev);
       this.lastWorldHash = h;
       this.loadedBytes = bytes;
     } catch (error) {
-      if (error instanceof Stale) this.frozen = true;
+      if (error instanceof Stale) await this.onStale(error.cur, retry);
       else console.warn('Familia: guardar mundo', error);
     }
+  }
+
+  // La nube no está como la dejó este móvil. Mundo nuevo: se recarga. Otro anfitrión guardó: si este sigue siendo
+  // el anfitrión que late y no hay otro, lo de la nube es de un anfitrión antiguo y se sigue. Si no, se vuelve como invitado.
+  private async onStale(cur: WorldMeta | null, retry: boolean): Promise<void> {
+    const meta = cur ?? await this.cloud.meta().catch(() => null);
+    if (!meta || this.leaving) return;
+    if (meta.epoch !== this.epoch && this.epoch !== 0) {
+      this.frozen = true;
+      this.reloadWith('🌍 Hay un mundo nuevo para la familia', 1500);
+      return;
+    }
+    if (retry && (this.epoch === 0 || await this.stillMine())) {
+      this.epoch = meta.epoch;
+      this.rev = meta.rev ?? 0;
+      await this.saveWorld(true, false);
+      return;
+    }
+    console.warn('Familia: otro anfitrión guardó el mundo, este vuelve como invitado');
+    this.frozen = true;
+    this.deps.net.close();
+    await this.backAsGuest();
+  }
+
+  // ¿Sigue siendo este móvil el anfitrión de su sala y no hay otro vivo?
+  private async stillMine(): Promise<boolean> {
+    try {
+      const v = (await get(ref(this.db, `rooms/${this.room}/host`))).val() as HostNode;
+      return v?.uid === this.uid && !await this.otherLiveHost();
+    } catch {
+      return false;
+    }
+  }
+
+  // El anfitrión por relevo se queda solo: pasa a anfitrión completo (recarga y carga granja, animales... de la nube
+  // con lo de su memoria encima). Así lo que haga desde ahora se guarda entero.
+  private maybeFullHost(): void {
+    if (!this.promoted || this.role !== 'host' || this.frozen || this.leaving) return;
+    if (this.deps.net.guestIds.length > 0 || !this.deps.playing() || this.deps.calm?.() === false) return;
+    void this.becomeHost();
   }
 
   private async savePersonal(extra: Partial<Personal> = {}): Promise<void> {
@@ -648,12 +861,14 @@ export class FamilySession implements FamilyApi {
       return;
     }
     const { player, inventory } = this.deps;
-    const p: Personal = {
+    // Sin haber leído bien el perfil de la nube no se sube inventario ni sitio (serían los del mundo del móvil).
+    const p: Personal = this.personalOk ? {
       inv: JSON.stringify(inventory.serialize()),
       pos: { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, pitch: player.pitch },
       epoch: this.epoch,
       ...extra,
-    };
+    } : { ...extra };
+    if (!this.personalOk && !Object.keys(extra).length) return;
     const key = JSON.stringify(p);
     if (key === this.lastPersonalHash && !Object.keys(extra).length) return;
     await this.cloud.savePersonal({ ...p, t: Date.now() }).then(() => { this.lastPersonalHash = key; })
@@ -788,15 +1003,25 @@ export class FamilySession implements FamilyApi {
     const epoch = expect + 1;
     this.frozen = true;
     try {
-      await this.cloud.writeWorld(next.bytes, expect, epoch, next.seed, by);
+      await this.cloud.writeWorld(next.bytes, expect, epoch, next.seed, by, null);
     } catch (error) {
       this.frozen = false;
       throw error;
     }
     await this.cloud.prune().catch(() => {});
-    await set(ref(this.db, 'family/reset'), { epoch, by, kind, t: serverTimestamp() });
-    // Quien lo hace sin estar jugando en la familia no recibe su propio aviso: se recarga igual.
-    if (!this.engaged) this.reloadWith('🌍 Listo', 1500);
+    // El aviso se reintenta: sin él los demás seguirían jugando un mundo que ya no se guarda.
+    let told = false;
+    for (let i = 0; i < 5 && !told; i++) {
+      try {
+        await set(ref(this.db, 'family/reset'), { epoch, by, kind, t: serverTimestamp() });
+        told = true;
+      } catch (error) {
+        console.warn('Familia: aviso de mundo nuevo', error);
+        await sleep(2000);
+      }
+    }
+    // Quien lo hace sin estar jugando en la familia no recibe su propio aviso: se recarga igual (y si no salió el aviso, también).
+    if (!this.engaged || !told) this.reloadWith('🌍 Listo', 1500);
   }
 
   async resetWorld(): Promise<string> {
