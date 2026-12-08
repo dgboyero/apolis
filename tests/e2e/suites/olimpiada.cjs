@@ -121,7 +121,10 @@ async function openFromDoor(s) {
     console.log('  primer toque sin menú', JSON.stringify(info));
     if (info.btn) await s.tap('.cole-olimpiada-btn', 'botón Olimpiada (otra vez)');
   }
-  return s.ok(!!(await waitFor(s, async () => (await screen(s)) === 'menu', 45000)), 'el botón abre el menú de la Olimpiada');
+  const opened = !!(await waitFor(s, async () => (await screen(s)) === 'menu', 45000));
+  const why = opened ? '' : JSON.stringify(await s.ev(() => ({ hook: typeof window.__apolisOlimpiada, screen: window.__apolisOlimpiada?.screen?.() ?? null,
+    card: document.querySelector('.apolis-olimpiada .ol-card')?.textContent?.slice(0, 80) ?? null, hud: getComputedStyle(document.getElementById('hud')).visibility })));
+  return s.ok(opened, 'el botón abre el menú de la Olimpiada', why);
 }
 
 async function waitResult(s, ms) {
@@ -219,6 +222,7 @@ async function resultText(s) {
 }
 
 module.exports = async function olimpiada(s, url) {
+  if (process.env.OLIMPIADA_SOLO780) return small(s, url);
   await s.page.goto(url).catch(() => {});
   await sleep(3000);
   await s.newGame(url);
@@ -342,6 +346,11 @@ module.exports = async function olimpiada(s, url) {
   ignoreAudioNoise(s);
 
   // ---------- Segunda sesión en 780x360 ----------
+  await small(s, url);
+};
+
+// Segunda sesión en 780x360 (también se puede lanzar sola con OLIMPIADA_SOLO780=1).
+async function small(s, url) {
   // La primera partida se deja en blanco: dos juegos 3D a la vez sin GPU van a tirones y falsean la prueba.
   await s.page.goto('about:blank').catch(() => {});
   const port = Number(new URL(url).port);
@@ -401,4 +410,4 @@ module.exports = async function olimpiada(s, url) {
     const issues = await s2.finish();
     s.issues.push(...issues);
   }
-};
+}
