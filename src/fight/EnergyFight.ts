@@ -1,4 +1,5 @@
 import { debugHook } from '../game/debugHook';
+import { arenaFor, auraColor, FightNotice, newFeats, paintArena, type Arena } from './FightPlus';
 
 type FightResult = 'win' | 'lose' | 'quit';
 type FightOptions = {
@@ -7,6 +8,8 @@ type FightOptions = {
   enemyLevel: 1 | 2 | 3 | 4;
   playerName: string;
   playerColor: string;
+  dim?: number; // dimensión donde se lucha: cambia el escenario (sin ella, el de siempre)
+  bonusHealth?: number; // vida extra (poción de las aventuras)
 };
 
 type Vector = { x: number; y: number };
@@ -78,6 +81,9 @@ const MAX_PARTICLES = 200;
 const BEAM_DURATION = 0.38;
 const CLASH_WINDOW = 0.25;
 const EDGE = 26;
+// Esquiva con contraataque: si el rival ataca justo antes o durante la esquiva, se le devuelve el golpe.
+const COUNTER_BEFORE = 0.35;
+const COUNTER_AFTER = 0.45;
 
 // Ajustado para niños de 9 años con el dedo en el móvil: antes se perdía ya contra el nivel 2.
 // Probado con tests/e2e/suites/luchaenergia.cjs.
@@ -286,6 +292,14 @@ class EnergyRound {
   private readonly enemyMeters: Meters;
   private readonly level: (typeof LEVELS)[FightOptions['enemyLevel']];
   private readonly joystick: Vector = { x: 0, y: 0 };
+  private readonly arena: Arena | null;
+  private readonly notice = new FightNotice();
+  private readonly aura = auraColor();
+  // Jugadas especiales hechas en esta lucha (las pruebas las leen con ?debug).
+  readonly feats = newFeats();
+  private transformed = false;
+  private enemyAttackAt = -9;
+  private counterUntil = 0;
 
   private joystickPointer: number | null = null;
   private chargeWithEnter = false;
@@ -307,7 +321,8 @@ class EnergyRound {
 
   constructor(options: FightOptions) {
     this.level = LEVELS[options.enemyLevel];
-    this.player = makeFighter(options.playerColor, '#28867e', 100, 40, 1);
+    this.arena = arenaFor(options.dim);
+    this.player = makeFighter(options.playerColor, '#28867e', 100 + Math.max(0, options.bonusHealth ?? 0), 40, 1);
     this.enemy = makeFighter(options.enemyColor, '#af505f', this.level.health, 28, -1);
     this.playerMeters = makeMeters(options.playerName, this.player);
     this.enemyMeters = makeMeters(options.enemyName, this.enemy);
@@ -325,7 +340,7 @@ class EnergyRound {
     prompt.setAttribute('role', 'status');
     this.clashNotice.hidden = true;
     this.clashNotice.append(prompt, this.clashCount);
-    this.stage.append(this.canvas, this.clashNotice);
+    this.stage.append(this.canvas, this.clashNotice, this.notice.el);
 
     this.stick.setAttribute('role', 'img');
     this.stick.setAttribute('aria-label', 'Joystick para volar. En teclado usa W, A, S y D');
@@ -414,6 +429,7 @@ class EnergyRound {
           const elapsed = this.lastFrame === null ? 0 : (now - this.lastFrame) / 1000;
           this.lastFrame = now;
           this.accumulator += Math.min(elapsed, 0.10);
+          this.notice.update(Math.min(elapsed, 0.10));
           while (this.accumulator >= STEP && !this.result) {
             this.accumulator -= STEP;
             this.step(STEP);
@@ -558,6 +574,7 @@ class EnergyRound {
       return true;
     }
     if (fighter.cooldown > 0 || fighter.stun > 0) return false;
+    if (fighter === this.enemy) this.enemyAttacked();
 
     const direction = aim(fighter, target);
     if (direction.x) fighter.facing = Math.sign(direction.x);
@@ -567,9 +584,15 @@ class EnergyRound {
       fighter.combo = this.time <= fighter.comboUntil ? fighter.combo % COMBO.length : 0;
       const hit = COMBO[fighter.combo];
       fighter.combo++;
-      fighter.comboUntil = this.time + 0.67;
+      // Combo fácil para el jugador: hay casi un segundo entre golpe y golpe.
+      fighter.comboUntil = this.time + (fighter === this.player ? 0.95 : 0.67);
       fighter.cooldown = hit.recovery;
-      fighter.punch = { landsAt: this.time + 0.09, reach: hit.reach, damage: hit.damage };
+      const strong = fighter === this.player && this.transformed ? 1.25 : 1;
+      fighter.punch = { landsAt: this.time + 0.09, reach: hit.reach, damage: Math.round(hit.damage * strong) };
+      if (fighter === this.player && fighter.combo === COMBO.length) {
+        this.feats.combos++;
+        this.notice.show('¡Combo x3!');
+      }
       const distance = Math.hypot(target.x - fighter.x, target.y - fighter.y);
       this.move(fighter, direction, clamp(distance - 34, 0, fighter.combo === 3 ? 26 : 17));
       this.beep(270, 165, 0.07);
@@ -589,6 +612,10 @@ class EnergyRound {
     if (fighter.energy < FULL_ENERGY) return false;
     fighter.energy = 0;
     fighter.special = { direction, firesAt: this.time + 1, connected: false };
+    if (fighter === this.player && this.transformed) {
+      this.feats.supers++;
+      this.notice.show('¡SUPERGOLPE!');
+    }
     this.beep(200, 580, 0.62);
     return true;
   }
@@ -599,6 +626,12 @@ class EnergyRound {
   }
 
   private dodge(fighter: Fighter, direction: Vector): void {
+    if (fighter === this.player) {
+      this.feats.dodges++;
+      this.counterUntil = this.time + COUNTER_AFTER;
+      if (this.time - this.enemyAttackAt <= COUNTER_BEFORE) this.counter();
+      else this.notice.show('¡Esquiva!', 0.7);
+    }
     const startX = fighter.x;
     const startY = fighter.y;
     fighter.dodgeCooldown = 0.82;
@@ -636,6 +669,7 @@ class EnergyRound {
     const movement = this.movement();
     const holdingCharge = this.keys.has('KeyL') || this.chargePointers.size > 0 || this.chargeWithEnter;
     this.charge(player, holdingCharge, 35, dt);
+    this.checkTransform();
     if (!player.special && player.stun === 0) {
       const speed = player.charging ? 72 : player.cooldown > 0 ? 175 : 235;
       this.move(player, movement, speed * dt);
@@ -657,6 +691,22 @@ class EnergyRound {
       this.advanceBalls(dt);
     }
     this.checkResult();
+  }
+
+  private enemyAttacked(): void {
+    this.enemyAttackAt = this.time;
+    if (this.time <= this.counterUntil) this.counter();
+  }
+
+  // Contraataque: un golpe fuerte de vuelta al rival, una vez por esquiva.
+  private counter(): void {
+    this.counterUntil = 0;
+    if (this.enemy.health <= 0) return;
+    this.enemy.invulnerable = 0;
+    this.enemy.punch = null;
+    this.feats.counters++;
+    this.notice.show('¡Contraataque!');
+    this.hit(this.player, this.enemy, 14, true);
   }
 
   private advanceFighter(fighter: Fighter, dt: number): void {
@@ -813,7 +863,8 @@ class EnergyRound {
       fighter.cooldown = 0.26;
     } else if (age >= CLASH_WINDOW && !special.connected
       && this.onRay(fighter, special.direction, target, 36)) {
-      special.connected = this.hit(fighter, target, 38, true);
+      // El rayo del jugador transformado es el supergolpe.
+      special.connected = this.hit(fighter, target, fighter === this.player && this.transformed ? 46 : 38, true);
     }
   }
 
@@ -850,6 +901,18 @@ class EnergyRound {
     this.sparks(target.x, target.y, '#fff2a1', strong ? 24 : 9, strong ? 215 : 125);
     this.beep(strong ? 176 : 325, strong ? 80 : 155, strong ? 0.22 : 0.10);
     return true;
+  }
+
+  // Con la energía al máximo el jugador se transforma: aura de su color, golpes más fuertes y supergolpe.
+  private checkTransform(): void {
+    const full = this.player.energy >= FULL_ENERGY || !!this.player.special;
+    if (full && !this.transformed) {
+      this.transformed = true;
+      this.feats.transforms++;
+      this.notice.show('¡Transformación! Usa 💥', 1.6);
+    } else if (!full && this.transformed) {
+      this.transformed = false;
+    }
   }
 
   private checkResult(): void {
@@ -957,9 +1020,12 @@ class EnergyRound {
 
   private paint(ctx: CanvasRenderingContext2D): void {
     if (!this.sky) return;
-    ctx.fillStyle = this.sky;
-    ctx.fillRect(0, 0, this.width, this.height);
-    this.paintScenery(ctx);
+    if (this.arena) paintArena(ctx, this.width, this.height, this.height * 0.82, this.arena, this.time);
+    else {
+      ctx.fillStyle = this.sky;
+      ctx.fillRect(0, 0, this.width, this.height);
+      this.paintScenery(ctx);
+    }
 
     ctx.save();
     ctx.translate(Math.sin(this.time * 143) * this.shake, Math.cos(this.time * 181) * this.shake * 0.65);
@@ -1023,12 +1089,14 @@ class EnergyRound {
 
   private paintFighter(ctx: CanvasRenderingContext2D, fighter: Fighter): void {
     const bob = Math.sin(this.time * 8 + fighter.facing) * 2;
-    if (fighter.aura > 0) {
-      const radius = 24 + fighter.aura * 19;
-      ctx.globalAlpha = fighter.aura * 0.24;
-      ellipse(ctx, fighter.x, fighter.y, radius, radius, '#fff2ad');
-      ctx.globalAlpha = fighter.aura * 0.82;
-      ctx.strokeStyle = '#fff6c6';
+    const super_ = fighter === this.player && this.transformed;
+    const glow = super_ ? Math.max(fighter.aura, 0.8 + Math.sin(this.time * 9) * 0.2) : fighter.aura;
+    if (glow > 0) {
+      const radius = 24 + glow * 19;
+      ctx.globalAlpha = glow * (super_ ? 0.42 : 0.24);
+      ellipse(ctx, fighter.x, fighter.y, radius, radius, super_ ? this.aura : '#fff2ad');
+      ctx.globalAlpha = glow * 0.82;
+      ctx.strokeStyle = super_ ? this.aura : '#fff6c6';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(fighter.x, fighter.y, radius, this.time * 3, this.time * 3 + Math.PI * 1.55);
@@ -1052,6 +1120,17 @@ class EnergyRound {
     ellipse(ctx, 3, -8 + bob, 2.3, 3.2, '#c8faf2');
     ellipse(ctx, 11, -8 + bob, 2.3, 3.2, '#c8faf2');
     ellipse(ctx, -9, -17 + bob, 4, 2, '#f9f8cf');
+    if (super_) {
+      // Pelo de punta del color del aura.
+      ctx.fillStyle = this.aura;
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.moveTo(-8 + i * 8, -18 + bob);
+        ctx.lineTo(-4 + i * 8, -32 + bob - (i === 0 ? 5 : 0));
+        ctx.lineTo(2 + i * 8, -18 + bob);
+        ctx.fill();
+      }
+    }
     ctx.restore();
   }
 

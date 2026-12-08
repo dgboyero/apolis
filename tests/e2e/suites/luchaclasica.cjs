@@ -2,11 +2,12 @@
 const { sleep } = require('../lib.cjs');
 const { startBossFight } = require('../fight-helpers.cjs');
 
+let lastFeats = null;
 const state = (s) => s.ev(() => {
   const f = window.__apolisFight;
   if (!f || !f.player) return null;
-  return { px: f.player.x, ex: f.enemy.x, ph: f.player.health, eh: f.enemy.health, charge: f.player.charge, intro: f.intro, result: f.result };
-});
+  return { px: f.player.x, ex: f.enemy.x, ph: f.player.health, eh: f.enemy.health, charge: f.player.charge, intro: f.intro, result: f.result, feats: { ...f.feats } };
+}).then((st) => { if (st) lastFeats = st.feats; return st; });
 
 async function fight(s, mode) {
   const dlg = '.apolis-fight[open]';
@@ -75,4 +76,28 @@ module.exports = async function luchaClasica(s, url) {
     s.ok(!(await s.visible('.apolis-fight[open]')), 'Salir cierra la lucha');
     await s.worldOk('salir de la lucha clásica');
   }
+
+  // Lucha en una dimensión (Fuego): escenario propio y transformación al cargar del todo.
+  s.step = 'dimension';
+  // Viaje de verdad a la dimensión (como por un portal) y vuelta al final.
+  await s.ev((d) => window.__apolis.dimensions.travel(d), 1);
+  for (let i = 0; i < 40 && (await s.ev(() => window.__apolis.dimensions.busy)); i++) await sleep(250);
+  await sleep(600);
+  await s.ev((v) => {
+    const real = Math.random;
+    Math.random = () => v;
+    window.__apolis.startFight({ enemyName: 'Rival de Fuego', enemyColor: '#c86a4a', enemyLevel: 2, onWin: () => {} });
+    Math.random = real;
+  }, 0.9);
+  await sleep(900);
+  const arena = await s.ev(() => window.__apolisFight?.arena?.name ?? null);
+  s.ok(arena === 'Fuego', 'la lucha clásica usa el escenario de la dimensión', arena);
+  lastFeats = null;
+  const rd = await fight(s, 'win');
+  s.ok(rd === 'win', 'se gana la lucha clásica en la dimensión', rd);
+  s.ok((lastFeats?.transforms ?? 0) > 0, 'se transforma al cargar del todo', JSON.stringify(lastFeats));
+  await s.ev(() => window.__apolis.dimensions.travel(0));
+  for (let i = 0; i < 40 && (await s.ev(() => window.__apolis.dimensions.busy)); i++) await sleep(250);
+  await sleep(600);
+  await s.worldOk('la lucha en la dimensión');
 };

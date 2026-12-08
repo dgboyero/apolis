@@ -19,7 +19,8 @@
 - `worldHooks.onEnterDimension((dim, previous) => ...)`: al cambiar de dimensión.
 - Jefes de dimensión: `currentGens(seed).dims.bossSpawns()` (ya se pasan a Bosses). Lugares por dimensión: `currentGens(seed).dims.places(dim)`.
 - Llaves de dimensión en los cofres: 'key_fire', 'key_ice', 'key_sky', 'key_sweet', 'key_shadow'. Activan un marco de portal construido (4 x 5 de PortalFrame, src/dims/Portals.ts).
-- Propuesta de aventuras encadenadas ya generada por Codex, sin integrar: projects/apolis/work/delegaciones/R-v09-aventura.md (src/quest/ y src/fight/FightPlus.ts, tiene 7 errores de tipos que corregir).
+- Aventuras encadenadas (minijuego 'aventura', src/mini/aventura/ y datos en src/quest/QuestChain.ts): botón «Entrar en la aventura» al entrar en castillos, pirámides, templos, barcos, castillos de hielo y mazmorras y al llegar a una dimensión (main reenvía onEnterDimension al evento window 'apolis-dimension'). Cinco salas: entrada con objetos, cofre con llave y puerta, saltos (Platformer con pista propia), guardián (lucha clásica o de energía con el escenario de su dimensión) y portal a la siguiente aventura de la cadena. La bolsa se entrega al volver al mundo. Progreso en apolis.mini (data.aventura). Se integró simplificada la propuesta de Codex (R-v09-aventura.md): sin cambios en Rpg.ts ni Platformer.ts ni Net.ts.
+- Luchas (src/fight/FightPlus.ts): escenario por dimensión, combo de tres golpes, esquiva con contraataque y transformación al llenar la carga (aura de AURA_COLORS) con supergolpe. Opciones dim y bonusHealth.
 
 ## Zonas de región privadas (Mi barrio, v0.9.1)
 - Dimensiones 6 (Home) y 7 (Park) en sus bandas (x alrededor de d * 8192). Sin paquete sus límites miden cero: no se generan, no salen en el mapa y no hay portal.

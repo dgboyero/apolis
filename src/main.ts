@@ -367,6 +367,7 @@ const dimensions = new DimensionManager(ctx, { worlds: () => currentGens(gameSee
 const atmosphere = new DimensionAtmosphere(scene, hemi, sun, clouds.mesh);
 // Enganches para minijuegos: entrar en castillos, pirámides, templos, barcos, mazmorras y dimensiones (docs/MUNDOS.md).
 const worldHooks = new WorldHooks(() => currentGens(gameSeed));
+worldHooks.onEnterDimension((dim, previous) => window.dispatchEvent(new CustomEvent('apolis-dimension', { detail: { dim, previous } })));
 // Mi barrio: zona real privada, solo con cuenta permitida (paquete en Firestore, nada en el repositorio).
 const barrio = new Barrio(ctx);
 // Expedición: portal especial a una bahía con aspecto realista (src/expedition/, se carga al entrar).
@@ -464,7 +465,7 @@ async function startFight(opts: FightOpts): Promise<void> {
   audio.setMood('fight');
   audio.setWalking(0, true, 'grass');
   try {
-    const base = { enemyName: opts.enemyName, enemyColor: opts.enemyColor, playerName: myName(), playerColor: '#4d947c' };
+    const base = { enemyName: opts.enemyName, enemyColor: opts.enemyColor, playerName: myName(), playerColor: '#4d947c', dim: dimAt(player.pos.x) };
     // Al azar entre lucha clásica y lucha de energía. El nivel 4 (Baltasar) siempre es de energía.
     const level = opts.enemyLevel;
     const result = level === 4 || Math.random() < 0.5

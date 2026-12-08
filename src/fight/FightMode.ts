@@ -1,4 +1,5 @@
 import { debugHook } from '../game/debugHook';
+import { arenaFor, auraColor, FightNotice, newFeats, paintArena, type Arena } from './FightPlus';
 
 type FightResult = 'win' | 'lose' | 'quit';
 type FightOptions = {
@@ -7,16 +8,19 @@ type FightOptions = {
   enemyLevel: 1 | 2 | 3;
   playerName: string;
   playerColor: string;
+  dim?: number; // dimensión donde se lucha: cambia el escenario (sin ella, el de siempre)
+  bonusHealth?: number; // vida extra (poción de las aventuras)
 };
 
 type Attack = 'punch' | 'kick' | 'star';
-type Control = 'left' | 'right' | 'jump' | 'guard' | Attack;
+type Control = 'left' | 'right' | 'jump' | 'guard' | 'dodge' | Attack;
 type Pose = 'idle' | 'walk' | 'jump' | 'guard' | 'hurt' | 'victory' | Attack;
 
 type Swing = {
   kind: Attack;
   age: number;
   checked: boolean;
+  bonus?: number; // más daño: tercer golpe del combo o supergolpe
 };
 
 type Fighter = {
@@ -40,6 +44,12 @@ const FLOOR = 252;
 const ROUND_SECONDS = 60;
 const INTRO_SECONDS = 3.55;
 const STEP = 1 / 120;
+// Esquiva: un saltito atrás sin daño. Si el rival ataca justo antes o durante la esquiva, contraataque.
+const DODGE_SECONDS = 0.45;
+const DODGE_COOLDOWN = 0.75;
+const COUNTER_BEFORE = 0.35;
+// Combo fácil: tres puñetazos seguidos (sin esperar más de 1,2 s entre uno y otro).
+const COMBO_GAP = 1.2;
 
 const attacks = {
   punch: { reach: 68, height: 45, impact: 0.13, duration: 0.32, damage: 13 },
@@ -63,7 +73,7 @@ const levels = {
 
 const keyControls = new Map<string, Control>([
   ['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'jump'],
-  ['KeyZ', 'punch'], ['KeyX', 'kick'], ['KeyC', 'guard'], ['KeyV', 'star'],
+  ['KeyZ', 'punch'], ['KeyX', 'kick'], ['KeyC', 'guard'], ['KeyV', 'star'], ['KeyB', 'dodge'],
 ]);
 
 const styles = `
@@ -128,7 +138,7 @@ const styles = `
 .apolis-fight .fight-choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .apolis-fight [hidden] { display: none !important; }
 @media (orientation: landscape) and (min-width: 520px) {
-  .apolis-fight .fight-actions .fight-pad { grid-template-columns: repeat(4, auto); }
+  .apolis-fight .fight-actions .fight-pad { grid-template-columns: repeat(5, auto); }
 }
 `;
 
@@ -206,13 +216,14 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function beginAttack(fighter: Fighter, kind: Attack): void {
-  if (fighter.stun > 0 || fighter.swing || fighter.guard) return;
+function beginAttack(fighter: Fighter, kind: Attack): boolean {
+  if (fighter.stun > 0 || fighter.swing || fighter.guard) return false;
   if (kind === 'star') {
-    if (fighter.charge < 100) return;
+    if (fighter.charge < 100) return false;
     fighter.charge = 0;
   }
   fighter.swing = { kind, age: 0, checked: false };
+  return true;
 }
 
 function advanceFighter(fighter: Fighter, dt: number): void {
@@ -285,7 +296,21 @@ function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, size: num
   ctx.fillRect(x - size / 6, y - size / 6, size / 3, size / 3);
 }
 
-function drawFighter(ctx: CanvasRenderingContext2D, fighter: Fighter, time: number, victory: boolean): void {
+function drawAura(ctx: CanvasRenderingContext2D, fighter: Fighter, time: number, color: string): void {
+  const pulse = Math.sin(time * 9) * 4;
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(fighter.x) - 34 - pulse, FLOOR - Math.round(fighter.height) - 112 - pulse, 68 + pulse * 2, 112 + pulse);
+  ctx.globalAlpha = 0.8;
+  for (let i = 0; i < 6; i++) {
+    const y = FLOOR - fighter.height - ((time * 90 + i * 19) % 110);
+    ctx.fillRect(Math.round(fighter.x) - 30 + i * 11, Math.round(y), 4, 9);
+  }
+  ctx.restore();
+}
+
+function drawFighter(ctx: CanvasRenderingContext2D, fighter: Fighter, time: number, victory: boolean, hair?: string): void {
   const pose: Pose = victory ? 'victory'
     : fighter.stun > 0 ? 'hurt'
     : fighter.swing?.kind ?? (fighter.guard ? 'guard'
@@ -322,9 +347,15 @@ function drawFighter(ctx: CanvasRenderingContext2D, fighter: Fighter, time: numb
   ctx.fillRect(-13 + lean, -89, 32, 24);
   ctx.fillStyle = '#25354b';
   ctx.fillRect(9 + lean, -82, 5, 6);
-  ctx.fillStyle = fighter.color;
+  ctx.fillStyle = hair ?? fighter.color;
   ctx.fillRect(-16 + lean, -94, 37, 8);
   ctx.fillRect(16 + lean, -89, 9, 5);
+  if (hair) {
+    // Pelo de punta de la transformación
+    ctx.fillRect(-14 + lean, -102, 8, 9);
+    ctx.fillRect(-2 + lean, -106, 8, 13);
+    ctx.fillRect(10 + lean, -101, 8, 8);
+  }
 
   ctx.fillStyle = '#d6e8da';
   if (pose === 'victory') {
@@ -342,7 +373,7 @@ function drawFighter(ctx: CanvasRenderingContext2D, fighter: Fighter, time: numb
   if (pose === 'star' && swing) {
     const attack = attacks.star;
     const flight = clamp((swing.age - attack.impact) / 0.24, 0, 1);
-    drawStar(ctx, 32 + flight * 133, -52, extended ? 76 : 25 + swing.age * 85);
+    drawStar(ctx, 32 + flight * 133, -52, (extended ? 76 : 25 + swing.age * 85) * (swing.bonus ? 1.3 : 1));
   }
   ctx.restore();
 }
@@ -367,6 +398,20 @@ class FightRound {
   private readonly enemyLife: HTMLProgressElement;
   private readonly charge = makeMeter('Carga de la estrella', 100, 0);
   private readonly level: (typeof levels)[1 | 2 | 3];
+  private readonly arena: Arena | null;
+  private readonly notice = new FightNotice();
+  private readonly aura = auraColor();
+  // Jugadas especiales hechas en esta lucha (las pruebas las leen con ?debug).
+  readonly feats = newFeats();
+  private dodgeTime = 0;
+  private dodgeCooldown = 0;
+  private pendingDodge = false;
+  private counterUntil = 0; // el rival ataca dentro de la esquiva: contraataque
+  private enemySwingAt = -9;
+  private clockTime = 0;
+  private punchChain = 0;
+  private lastPunchAt = -9;
+  private transformed = false;
 
   private frame = 0;
   private lastTime: number | null = null;
@@ -383,7 +428,8 @@ class FightRound {
 
   constructor(options: FightOptions) {
     this.level = levels[options.enemyLevel];
-    this.player = makeFighter(236, 1, 100, options.playerColor, '#4d947c');
+    this.arena = arenaFor(options.dim);
+    this.player = makeFighter(236, 1, 100 + Math.max(0, options.bonusHealth ?? 0), options.playerColor, '#4d947c');
     this.enemy = makeFighter(404, -1, this.level.health, options.enemyColor, '#cd7854');
     this.playerLife = makeMeter(`Vida de ${options.playerName}`, this.player.maxHealth, this.player.health);
     this.enemyLife = makeMeter(`Vida de ${options.enemyName}`, this.enemy.maxHealth, this.enemy.health);
@@ -404,7 +450,7 @@ class FightRound {
     this.canvas.setAttribute('aria-hidden', 'true');
     this.countdown.className = 'fight-count';
     this.countdown.setAttribute('role', 'status');
-    this.stage.append(this.canvas, this.countdown);
+    this.stage.append(this.canvas, this.countdown, this.notice.el);
 
     const controls = document.createElement('div');
     controls.className = 'fight-controls';
@@ -427,6 +473,7 @@ class FightRound {
       this.control('kick', '🦶', 'Patada', 'X'),
       this.control('guard', '🛡', 'Bloquear', 'C'),
       this.control('star', '⭐', 'Estrella especial', 'V'),
+      this.control('dodge', '💨', 'Esquivar', 'B'),
     );
     actions.append(chargeLabel, actionPad);
     controls.append(movement, actions);
@@ -486,6 +533,7 @@ class FightRound {
         const elapsed = this.lastTime === null ? 0 : (now - this.lastTime) / 1000;
         this.lastTime = now;
         this.animationTime += Math.min(elapsed, 0.1);
+        this.notice.update(Math.min(elapsed, 0.1));
         if (!this.result) this.advanceRound(elapsed);
         this.updateDisplay();
         this.paint(ctx);
@@ -565,6 +613,7 @@ class FightRound {
     this.pointers.clear();
     this.pendingAttack = null;
     this.pendingJump = false;
+    this.pendingDodge = false;
     this.updateHeld();
   }
 
@@ -580,7 +629,11 @@ class FightRound {
     }
     if (this.intro > 0) return;
     if (control === 'jump') this.pendingJump = true;
-    if (control === 'punch' || control === 'kick' || control === 'star') this.pendingAttack = control;
+    if (control === 'dodge') this.pendingDodge = true;
+    if (control === 'punch' || control === 'kick' || control === 'star') {
+      this.pendingAttack = control;
+      this.pendingUntil = this.clockTime + 0.35;
+    }
   }
 
   private advanceRound(elapsed: number): void {
@@ -606,17 +659,22 @@ class FightRound {
 
   private step(dt: number): void {
     const { player, enemy } = this;
+    this.clockTime += dt;
     advanceFighter(player, dt);
     advanceFighter(enemy, dt);
+    this.dodgeTime = Math.max(0, this.dodgeTime - dt);
+    this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
+    if (this.pendingDodge) this.startDodge();
+    this.pendingDodge = false;
 
     player.guard = this.held('guard') && !player.swing && player.stun === 0 && player.height === 0;
     if (this.pendingJump && player.height === 0 && !player.guard && !player.swing && player.stun === 0) {
       player.velocity = 327;
       player.height = player.velocity * dt;
     }
-    if (this.pendingAttack) beginAttack(player, this.pendingAttack);
+    // El golpe tocado mientras aún dura el anterior se guarda un momento: así tocar rápido hace combo.
+    if (this.pendingAttack && (this.playerAttack(this.pendingAttack) || this.clockTime > this.pendingUntil)) this.pendingAttack = null;
     this.pendingJump = false;
-    this.pendingAttack = null;
 
     this.aiDelay -= dt;
     this.aiGuard = Math.max(0, this.aiGuard - dt);
@@ -628,7 +686,7 @@ class FightRound {
         this.aiGuard = 0.36;
         enemy.guard = true;
       } else if (Math.random() < this.level.attack) {
-        beginAttack(enemy, distance > 64 || Math.random() < 0.28 ? 'kick' : 'punch');
+        if (beginAttack(enemy, distance > 64 || Math.random() < 0.28 ? 'kick' : 'punch')) this.enemyAttacked();
       }
     }
 
@@ -639,10 +697,97 @@ class FightRound {
 
     const playerHit = getHit(player, enemy, dt);
     const enemyHit = getHit(enemy, player, dt);
-    if (playerHit) applyHit(player, enemy, playerHit, 1, enemy.guard);
-    if (enemyHit) applyHit(enemy, player, enemyHit, this.level.damage, player.guard);
+    if (playerHit) {
+      // Combo y supergolpe atraviesan la guardia del rival: así un niño ve que funciona.
+      const bonus = this.lastBonus;
+      applyHit(player, enemy, playerHit, bonus, enemy.guard && bonus === 1);
+      if (bonus > 1 && playerHit === 'punch') this.notice.show('¡Combo x3!');
+    }
+    // Durante la esquiva no hace daño nada.
+    if (enemyHit && this.dodgeTime === 0) applyHit(enemy, player, enemyHit, this.level.damage, player.guard);
     if (playerHit || enemyHit) this.beep(playerHit === 'star', Boolean(playerHit ? enemy.guard : player.guard));
+    if (this.counterUntil > 0 && this.clockTime <= this.counterUntil && this.enemySwingAt >= this.counterUntil - DODGE_SECONDS - COUNTER_BEFORE) {
+      this.counter();
+    }
+    this.checkTransform();
     this.keepApart();
+  }
+
+  private lastBonus = 1;
+  private pendingUntil = 0;
+
+  // Ataque del jugador con combo (tercer puñetazo seguido) y supergolpe (estrella transformado).
+  private playerAttack(kind: Attack): boolean {
+    const player = this.player;
+    const super_ = kind === 'star' && this.transformed;
+    if (!beginAttack(player, kind)) return false;
+    let bonus = 1;
+    if (kind === 'punch') {
+      this.punchChain = this.clockTime - this.lastPunchAt <= COMBO_GAP ? this.punchChain + 1 : 1;
+      this.lastPunchAt = this.clockTime;
+      if (this.punchChain >= 3) {
+        this.punchChain = 0;
+        bonus = 1.7;
+        this.feats.combos++;
+      }
+    } else {
+      this.punchChain = 0;
+    }
+    if (super_) {
+      bonus = 1.25;
+      this.transformed = false;
+      this.feats.supers++;
+      this.notice.show('¡SUPERGOLPE!');
+    }
+    if (player.swing) player.swing.bonus = bonus > 1 ? bonus : undefined;
+    this.lastBonus = bonus;
+    return true;
+  }
+
+  private startDodge(): void {
+    const player = this.player;
+    if (this.dodgeCooldown > 0 || player.stun > 0) return;
+    player.swing = null;
+    player.guard = false;
+    this.dodgeTime = DODGE_SECONDS;
+    this.dodgeCooldown = DODGE_COOLDOWN;
+    player.x -= 26;
+    if (player.height === 0) {
+      player.velocity = 180;
+      player.height = 1;
+    }
+    this.feats.dodges++;
+    this.punchChain = 0;
+    // Si el rival acaba de empezar un golpe, el contraataque sale ya. Si no, queda preparado.
+    this.counterUntil = this.clockTime + DODGE_SECONDS;
+    if (this.clockTime - this.enemySwingAt <= COUNTER_BEFORE) this.counter();
+    else this.notice.show('¡Esquiva!', 0.7);
+  }
+
+  private enemyAttacked(): void {
+    this.enemySwingAt = this.clockTime;
+  }
+
+  private counter(): void {
+    this.counterUntil = 0;
+    const { player, enemy } = this;
+    if (enemy.health <= 0) return;
+    enemy.swing = null;
+    applyHit(player, enemy, 'kick', 0.8, false);
+    this.feats.counters++;
+    this.notice.show('¡Contraataque!');
+    this.beep(false, false);
+  }
+
+  // Con la estrella cargada del todo el jugador se transforma: aura de su color y supergolpe.
+  private checkTransform(): void {
+    if (!this.transformed && this.player.charge >= 100) {
+      this.transformed = true;
+      this.feats.transforms++;
+      this.notice.show('¡Transformación! Usa ⭐', 1.6);
+    } else if (this.transformed && this.player.charge < 100) {
+      this.transformed = false;
+    }
   }
 
   private move(fighter: Fighter, axis: number, speed: number, dt: number): void {
@@ -716,9 +861,13 @@ class FightRound {
     ctx.beginPath();
     ctx.rect(0, 0, WIDTH, HEIGHT);
     ctx.clip();
-    drawScenery(ctx);
+    if (this.arena) paintArena(ctx, WIDTH, HEIGHT, FLOOR, this.arena, this.animationTime);
+    else drawScenery(ctx);
     drawFighter(ctx, this.enemy, this.animationTime, this.result === 'lose');
-    drawFighter(ctx, this.player, this.animationTime, this.result === 'win');
+    if (this.transformed) drawAura(ctx, this.player, this.animationTime, this.aura);
+    if (this.dodgeTime > 0) ctx.globalAlpha = 0.55;
+    drawFighter(ctx, this.player, this.animationTime, this.result === 'win', this.transformed ? this.aura : undefined);
+    ctx.globalAlpha = 1;
     ctx.restore();
   }
 

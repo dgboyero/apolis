@@ -3,11 +3,12 @@
 const { sleep } = require('../lib.cjs');
 const { startBossFight } = require('../fight-helpers.cjs');
 
+let lastFeats = null;
 const state = (s) => s.ev(() => {
   const f = window.__apolisFight;
   if (!f || !f.player || !f.balls) return null;
-  return { px: f.player.x, py: f.player.y, ex: f.enemy.x, ey: f.enemy.y, ph: f.player.health, eh: f.enemy.health, energy: f.player.energy, clash: !!f.clash, result: f.result };
-});
+  return { px: f.player.x, py: f.player.y, ex: f.enemy.x, ey: f.enemy.y, ph: f.player.health, eh: f.enemy.health, energy: f.player.energy, clash: !!f.clash, result: f.result, feats: { ...f.feats } };
+}).then((st) => { if (st) lastFeats = st.feats; return st; });
 
 async function fight(s, mode) {
   const dlg = '.apolis-energy[open]';
@@ -81,4 +82,33 @@ module.exports = async function luchaEnergia(s, url) {
     s.ok(!(await s.visible('.apolis-energy[open]')), 'Salir cierra la lucha de energía');
     await s.worldOk('salir de la lucha de energía');
   }
+
+  // Lucha en una dimensión (Hielo): escenario propio y transformación al cargar del todo.
+  s.step = 'dimension';
+  // Viaje de verdad a la dimensión (como por un portal) y vuelta al final.
+  await s.ev((d) => window.__apolis.dimensions.travel(d), 2);
+  for (let i = 0; i < 40 && (await s.ev(() => window.__apolis.dimensions.busy)); i++) await sleep(250);
+  await sleep(600);
+  await s.ev((v) => {
+    const real = Math.random;
+    Math.random = () => v;
+    window.__apolis.startFight({ enemyName: 'Rival de Hielo', enemyColor: '#c86a4a', enemyLevel: 2, onWin: () => {} });
+    Math.random = real;
+  }, 0.1);
+  await sleep(900);
+  const arena = await s.ev(() => window.__apolisFight?.arena?.name ?? null);
+  s.ok(arena === 'Hielo', 'la lucha de energía usa el escenario de la dimensión', arena);
+  // Mantiene ⚡ Cargar con el dedo hasta llenar la energía: se transforma.
+  const charge = await s.center('.apolis-energy[open] .ef-actions button:has-text("Cargar")');
+  if (charge) await s.hold(charge.x, charge.y, 2400, 4);
+  await sleep(200);
+  await s.snap('energia_dimension_transformacion');
+  lastFeats = null;
+  const rd = await fight(s, 'win');
+  s.ok(rd === 'win', 'se gana la lucha de energía en la dimensión', rd);
+  s.ok((lastFeats?.transforms ?? 0) > 0, 'se transforma al cargar del todo', JSON.stringify(lastFeats));
+  await s.ev(() => window.__apolis.dimensions.travel(0));
+  for (let i = 0; i < 40 && (await s.ev(() => window.__apolis.dimensions.busy)); i++) await sleep(250);
+  await sleep(600);
+  await s.worldOk('la lucha en la dimensión');
 };

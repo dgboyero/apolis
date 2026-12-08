@@ -17,4 +17,5 @@ export interface MiniEntry {
 
 export const MINIS: MiniEntry[] = [
   { id: 'olimpiada', title: 'Olimpiada del cole', emoji: '🏅', load: () => import('./olimpiada/Olimpiada') },
+  { id: 'aventura', title: 'Aventuras encadenadas', emoji: '🗝️', load: () => import('./aventura/Aventura') },
 ];
