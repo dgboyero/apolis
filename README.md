@@ -1,6 +1,6 @@
 # Apolis
 
-Juego de construir con bloques y cuidar una granja, hecho por Hugo, Iker y su padre.
+Juego de construir con bloques y cuidar una granja, creado en familia.
 
 ## Jugar en local
 ```
