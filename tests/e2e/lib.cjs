@@ -106,7 +106,7 @@ async function mobileSession(browser, name, port) {
     const box = await el.boundingBox();
     if (!box) { s.ok(false, `sin caja ${what}`); return false; }
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
-    if (x < 0 || y < 0 || x > 915 || y > 412) { s.ok(false, `${what} fuera de pantalla`, `${Math.round(x)},${Math.round(y)}`); return false; }
+    if (x < 0 || y < 0 || x > (s.W || 915) || y > (s.H || 412)) { s.ok(false, `${what} fuera de pantalla`, `${Math.round(x)},${Math.round(y)}`); return false; }
     const covered = await el.evaluate((node, p) => {
       const top = document.elementFromPoint(p.x, p.y);
       return top && !node.contains(top) && !top.contains(node) ? (top.id || top.className || top.tagName) : null;

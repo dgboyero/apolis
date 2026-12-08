@@ -384,7 +384,9 @@ function injectStyles(): void {
     .chapter-menu h2{margin:0 0 6px;text-align:center}
     .chapter-menu button{min-height:52px;border-radius:12px;border:0;font-size:19px;font-weight:700;background:#3d5afe;color:#fff}
     .chapter-menu button:disabled{background:#555;color:#bbb}
-    .chapter-menu .chapter-close{background:#777}
+    .chapter-menu .chapter-close{background:#777;position:sticky;bottom:-12px;z-index:1;box-shadow:0 -6px 12px rgba(20,24,40,.9)}
+    /* Con el libro abierto no se juega: joystick y botones se ocultan para que no queden encima de las opciones */
+    body:has(.chapter-menu:not([hidden])) #touch{visibility:hidden}
     .chapter-menu .chapter-art{background-size:cover;background-position:center;text-align:left;padding:0 14px;
       text-shadow:0 1px 3px #000;border:2px solid rgba(255,255,255,.55)}
     .chapter-menu .chapter-art:disabled{filter:grayscale(1) brightness(.7)}

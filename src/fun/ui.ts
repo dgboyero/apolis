@@ -8,7 +8,7 @@ export function injectFunStyles(): void {
   const style = document.createElement('style');
   style.id = STYLE_ID;
   style.textContent = `
-    .fun-btn{position:absolute;bottom:calc(max(12px,env(safe-area-inset-bottom)) + clamp(100px,36vh,130px) + 8px);left:calc(var(--edge,10px) + var(--tap,56px) + var(--gap,6px) + 6px);width:var(--tap,56px);height:var(--tap,56px);border-radius:14px;border:2px solid #fff;
+    .fun-btn{position:absolute;bottom:calc(max(12px,env(safe-area-inset-bottom)) + var(--stick,clamp(100px,36vh,130px)) + 8px);left:calc(var(--edge,10px) + var(--tap,56px) + var(--gap,6px) + 6px);width:var(--tap,56px);height:var(--tap,56px);border-radius:14px;border:2px solid #fff;
       background:rgba(0,0,0,.45);color:#fff;font-size:27px;pointer-events:auto;padding:0;touch-action:manipulation}
     .fun-btn .fun-badge{position:absolute;bottom:-9px;left:50%;transform:translateX(-50%);background:#ffd23f;color:#3a2a00;
       font:800 12px system-ui,sans-serif;border-radius:9px;padding:1px 6px;white-space:nowrap;box-shadow:0 1px 3px #0008}

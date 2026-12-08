@@ -66,6 +66,7 @@ import { MapView } from './ui/MapView';
 import { Granja, minesPickaxe } from './granja/Granja';
 import { Learning } from './learn/Learning';
 import { mountKidUi } from './ui/KidUi';
+import { autoFullscreen, enterFullscreen, mountFullscreen } from './ui/Fullscreen';
 import { mountFamilia } from './familia';
 import { Fun } from './fun/Fun';
 import { Festivals } from './festivals/Festivals';
@@ -674,6 +675,7 @@ fun.mathLock = (title, onOk) => {
 mapView.extraMarkers.add(() => fun.mapMarkers());
 mapView.extraMarkers.add(() => [...giants.mapMarkers(), ...museum.mapMarkers()]);
 mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest, settings: () => familia.openSettings() });
+mountFullscreen();
 const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen || festivals.isOpen || museum.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || dimensions.busy || dimensions.portals.isChoosing || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
@@ -840,13 +842,9 @@ saveGame.mountNewWorldButton(async () => {
 const startEl = document.getElementById('start')!;
 const lobby = new Lobby(startEl, net, async () => {
   // Pantalla completa primero: el navegador solo lo permite justo después de pulsar.
+  // Sin fijar la orientación: el niño puede jugar en horizontal o en vertical.
   if (input.isTouch) {
-    try {
-      await document.documentElement.requestFullscreen();
-      await (screen.orientation as unknown as { lock(o: string): Promise<void> }).lock('landscape');
-    } catch {
-      /* no todos los navegadores lo permiten */
-    }
+    if (autoFullscreen()) enterFullscreen();
   } else {
     renderer.domElement.requestPointerLock();
   }

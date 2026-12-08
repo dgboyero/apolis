@@ -2,6 +2,8 @@
 // la pantalla actual y un botón «⋯ Más» con lo secundario (sonido, mundo nuevo, curso de mates).
 // No toca los módulos de otros: mueve sus botones de sitio y añade estilos.
 
+import { autoFullscreen, enterFullscreen, setAutoFullscreen } from './Fullscreen';
+
 export interface KidUiHooks {
   academy: () => void;
   chooseGrade: () => void;
@@ -57,8 +59,15 @@ export function mountKidUi(hooks: KidUiHooks): void {
     row('🎒', 'Cambiar mi curso', () => { menu.close(); hooks.chooseGrade(); });
     row('⛶', 'Pantalla completa', () => {
       menu.close();
-      void document.documentElement.requestFullscreen?.().catch(() => {});
+      enterFullscreen();
     });
+    const autoLabel = () => `<span>${autoFullscreen() ? '✅' : '⬜'}</span> Pantalla completa sola: ${autoFullscreen() ? 'sí' : 'no'}`;
+    const auto = row('', '', () => {
+      setAutoFullscreen(!autoFullscreen());
+      auto.innerHTML = autoLabel();
+    });
+    auto.innerHTML = autoLabel();
+    auto.dataset.fullscreenAuto = '';
     row('📜', 'Créditos', () => { menu.close(); showCredits(); });
     const nw = document.getElementById('new-world-btn');
     if (nw && !hooks.isGuest() && !nw.hasAttribute('hidden')) {
@@ -292,16 +301,17 @@ function injectStyles(): void {
   const s = document.createElement('style');
   s.id = 'kid-ui-style';
   s.textContent = `
-  /* Tamaño táctil según la altura útil: 48 px en pantallas muy bajas, hasta 60 px en las normales */
-  :root{--tap:clamp(48px,16vh,60px);--gap:clamp(4px,1.6vh,8px);--edge:max(10px,env(safe-area-inset-left));--edge-r:max(10px,env(safe-area-inset-right))}
-  #hearts{top:max(6px,env(safe-area-inset-top))!important;left:var(--edge)!important;font-size:clamp(16px,5vh,22px)!important}
+  /* Tamaño táctil según el lado corto de la pantalla (vmin, vale en horizontal y en vertical): 46 px en 360,
+     unos 49 en 384, 53 en 412 y hasta 60 px en tabletas. Joystick de unos 100 px en 360 */
+  :root{--tap:clamp(44px,12.8vmin,60px);--gap:clamp(4px,1.4vmin,8px);--stick:clamp(92px,28vmin,130px);--mini:clamp(52px,17vmin,130px);--edge:max(10px,env(safe-area-inset-left));--edge-r:max(10px,env(safe-area-inset-right))}
+  #hearts{top:max(6px,env(safe-area-inset-top))!important;left:var(--edge)!important;font-size:clamp(14px,4.2vmin,22px)!important;line-height:1!important}
   /* Fila izquierda bajo los corazones: libro, mapa, más y ayuda */
-  #kid-bar{position:absolute;top:calc(max(6px,env(safe-area-inset-top)) + clamp(22px,7vh,30px));left:var(--edge);display:flex;gap:var(--gap);pointer-events:auto;z-index:16}
+  #kid-bar{position:absolute;top:calc(max(6px,env(safe-area-inset-top)) + clamp(18px,5vmin,30px));left:var(--edge);display:flex;gap:var(--gap);pointer-events:auto;z-index:16}
   #kid-bar > button,.kid-btn{position:relative!important;inset:auto!important;display:flex!important;flex-direction:column;align-items:center;justify-content:center;
     width:var(--tap)!important;height:var(--tap)!important;padding:0!important;margin:0!important;border-radius:14px!important;border:2px solid rgba(255,255,255,.6)!important;
-    background:rgba(0,0,0,.45);color:#fff;font-size:clamp(20px,6.5vh,26px)!important;line-height:1;touch-action:manipulation}
+    background:rgba(0,0,0,.45);color:#fff;font-size:clamp(18px,5.5vmin,26px)!important;line-height:1;touch-action:manipulation}
   #kid-bar > #btn-map.on{background:rgba(61,90,254,.85)}
-  .kid-btn .kid-icon{font-size:clamp(20px,6.5vh,24px);line-height:1;font-weight:800}
+  .kid-btn .kid-icon{font-size:clamp(18px,5.5vmin,24px);line-height:1;font-weight:800}
   .kid-btn.kid-help{background:rgba(61,90,254,.85)}
   .kid-cap{display:block;font-size:13px;font-weight:800;line-height:1.1;color:#fff;text-shadow:0 1px 2px #000;pointer-events:none;font-family:system-ui,sans-serif}
   #kid-start-help{position:fixed!important;top:10px!important;right:var(--edge-r)!important;left:auto!important;z-index:35;background:#3d5afe}
@@ -309,32 +319,32 @@ function injectStyles(): void {
   /* Sonido y mundo nuevo pasan al menú «Más» */
   #audio-holder,#new-world-btn{display:none!important}
   /* Mandos táctiles que crecen o encogen con la pantalla */
-  body.touch #stick{left:max(16px,env(safe-area-inset-left))!important;bottom:max(12px,env(safe-area-inset-bottom))!important;width:clamp(100px,36vh,130px)!important;height:clamp(100px,36vh,130px)!important}
-  body.touch #knob{left:calc(50% - 25px)!important;top:calc(50% - 25px)!important}
+  body.touch #stick{left:max(16px,env(safe-area-inset-left))!important;bottom:max(12px,env(safe-area-inset-bottom))!important;width:var(--stick)!important;height:var(--stick)!important}
+  body.touch #knob{width:40%!important;height:40%!important;left:30%!important;top:30%!important}
   body.touch #buttons{right:var(--edge-r)!important;bottom:max(12px,env(safe-area-inset-bottom))!important;grid-template-columns:var(--tap) var(--tap)!important;gap:var(--gap)!important}
-  body.touch #buttons button{width:var(--tap)!important;height:var(--tap)!important;font-size:clamp(20px,7vh,28px)!important}
+  body.touch #buttons button{width:var(--tap)!important;height:var(--tap)!important;font-size:clamp(18px,6vmin,28px)!important}
   #buttons button,#btn-backpack,#btn-dragon{display:flex!important;flex-direction:column;align-items:center;justify-content:center;line-height:1}
-  #buttons button .kid-cap,#btn-backpack .kid-cap,#btn-dragon .kid-cap{font-size:12px;margin-top:2px}
-  body.touch #btn-backpack{width:var(--tap)!important;height:var(--tap)!important;font-size:clamp(22px,7vh,30px)!important}
+  #buttons button .kid-cap,#btn-backpack .kid-cap,#btn-dragon .kid-cap{font-size:clamp(11px,3.2vmin,12px);margin-top:1px}
+  body.touch #btn-backpack{width:var(--tap)!important;height:var(--tap)!important;font-size:clamp(20px,6vmin,30px)!important}
   body.touch #economy-actions{right:var(--edge-r)!important;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 2 * var(--tap) + 2 * var(--gap) + 6px)!important}
   body.touch #btn-dragon{width:var(--tap)!important;height:var(--tap)!important;left:var(--edge)!important;
-    bottom:calc(max(12px,env(safe-area-inset-bottom)) + clamp(100px,36vh,130px) + 8px)!important}
+    bottom:calc(max(12px,env(safe-area-inset-bottom)) + var(--stick) + 8px)!important}
   /* Herramientas arriba en el centro */
   #tools{top:max(6px,env(safe-area-inset-top))!important}
-  #tools button{width:var(--tap)!important;height:var(--tap)!important;font-size:clamp(20px,6.5vh,26px)!important}
+  #tools button{width:var(--tap)!important;height:var(--tap)!important;font-size:clamp(18px,5.5vmin,26px)!important}
   #tools small{font-size:12px!important;font-weight:800;bottom:2px!important;text-shadow:0 1px 2px #000}
-  #message{font-size:clamp(20px,7vh,26px)}
+  #message{font-size:clamp(18px,6vmin,26px)}
   /* Reloj y Dormir arriba a la derecha */
   #kid-clock{top:max(6px,env(safe-area-inset-top))!important;right:var(--edge-r)!important}
   #kid-clock button{min-height:var(--tap)!important}
   /* Minimapa: esquina superior derecha, bajo el reloj, sin tapar los mandos */
   #minimap{left:auto!important;right:var(--edge-r)!important;top:calc(max(6px,env(safe-area-inset-top)) + var(--tap) + 8px)!important;
-    width:clamp(52px,18vh,130px)!important;height:clamp(52px,18vh,130px)!important}
+    width:var(--mini)!important;height:var(--mini)!important}
   /* Semillas: a la derecha de la fila izquierda, sin tapar Ayuda ni el minimapa, y se desliza si no cabe */
   #seed-selector{top:calc(max(6px,env(safe-area-inset-top)) + var(--tap) + 10px)!important;
     left:calc(var(--edge) + 4 * var(--tap) + 3 * var(--gap) + 12px)!important;transform:none!important;flex-wrap:nowrap!important;justify-content:flex-start!important;
     overflow-x:auto;scrollbar-width:none;touch-action:pan-x;box-sizing:border-box;
-    max-width:calc(100vw - (var(--edge) + 4 * var(--tap) + 3 * var(--gap) + 12px) - clamp(52px,18vh,130px) - 50px)!important}
+    max-width:calc(100vw - (var(--edge) + 4 * var(--tap) + 3 * var(--gap) + 12px) - var(--mini) - 50px)!important}
   body.kid-ctx-busy #seed-selector{display:none!important}
   #seed-selector button{min-width:var(--tap)!important;min-height:var(--tap)!important;flex-shrink:0}
   /* Pantallas bajas (menos de 400 px): menos cosas a la vez */
@@ -356,6 +366,24 @@ function injectStyles(): void {
       align-items:flex-end!important;width:min(64vw,560px)}
     #context-actions > button{min-width:0!important;padding-left:14px!important;padding-right:14px!important}
     #context-actions > button{min-height:48px!important;padding-top:0!important;padding-bottom:0!important;font-size:17px!important}
+  }
+  /* Barra de bloques abajo en el centro, entre el joystick y los botones, con casillas del tamaño táctil */
+  body.touch #hotbar{bottom:max(6px,env(safe-area-inset-bottom))!important;gap:4px!important;
+    max-width:calc(100vw - 2 * max(var(--stick) + 28px, var(--edge-r) + 2 * var(--tap) + var(--gap) + 12px))!important}
+  body.touch #hotbar .slot{width:var(--tap)!important;height:var(--tap)!important;box-sizing:border-box}
+  /* En vertical: barra de bloques encima de los mandos, a lo ancho */
+  @media (orientation:portrait){
+    /* Diversión encima de Montar, pegada al borde (en el centro taparía la vista) */
+    body .fun-btn{left:var(--edge)!important;bottom:calc(max(12px,env(safe-area-inset-bottom)) + var(--stick) + var(--tap) + 18px)!important}
+    /* Botones de acción del centro encima de la barra de bloques, sin pisar el joystick */
+    #context-actions{bottom:calc(max(12px,env(safe-area-inset-bottom)) + max(var(--stick), 3 * var(--tap) + 2 * var(--gap)) + var(--tap) + 18px)!important;
+      max-width:calc(100vw - 2 * var(--edge))}
+    /* Reloj y minimapa bajo la fila izquierda (arriba no caben junto a ella) */
+    #kid-clock{top:calc(max(6px,env(safe-area-inset-top)) + clamp(18px,5vmin,30px) + var(--tap) + 8px)!important}
+    #minimap{top:calc(max(6px,env(safe-area-inset-top)) + clamp(18px,5vmin,30px) + 2 * var(--tap) + 16px)!important}
+    body.touch #hotbar{bottom:calc(max(12px,env(safe-area-inset-bottom)) + max(var(--stick), 3 * var(--tap) + 2 * var(--gap)) + 10px)!important;
+      max-width:calc(100vw - 2 * var(--edge))!important}
+    body.touch #economy-actions{bottom:calc(max(12px,env(safe-area-inset-bottom)) + 3 * var(--tap) + 3 * var(--gap) + 6px)!important}
   }
   .kid-dialog{box-sizing:border-box;width:min(94vw,640px);max-height:94vh;overflow:auto;padding:14px 16px;border:0;border-radius:20px;
     background:#fffdf5;color:#172234;font:18px system-ui,sans-serif}
