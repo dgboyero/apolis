@@ -13,6 +13,7 @@ export interface Familia {
   readonly active: boolean;
   openSettings(): void;
   entered(): void;
+  debug(): unknown;
 }
 
 const OFF_KEY = 'apolis.familia.off';
@@ -426,5 +427,7 @@ export function mountFamilia(deps: FamiliaDeps): Familia {
     },
     openSettings,
     entered: () => api?.entered(),
+    // Solo pruebas: estado interno de la reconexión (rol, relevo en curso, anfitrión perdido).
+    debug: () => api,
   };
 }

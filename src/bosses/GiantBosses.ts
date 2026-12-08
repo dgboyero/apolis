@@ -633,7 +633,8 @@ export class GiantBosses {
     const ph = g.info.def.phases[s.phase];
     if (ph?.shields && s.shields[0]) out.push('shieldL');
     if (ph?.shields && s.shields[1]) out.push('shieldR');
-    if (s.mode === 'rest') out.push('core');
+    // El núcleo solo cuenta abierto (en descanso y sin escudos): si no, el botón apuntaba a él y no a la rodilla.
+    if (s.coreOpen) out.push('core');
     if (s.backOpen && g.targetTok !== this.myTok) out.push('back');
     return out;
   }
