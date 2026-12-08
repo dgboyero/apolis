@@ -110,7 +110,7 @@ function faceRows(kind: 'smile' | 'talk' | 'scold'): string[] {
   return rows;
 }
 
-function pixelTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+export function pixelTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.magFilter = THREE.NearestFilter;
   tex.minFilter = THREE.NearestFilter;
@@ -119,7 +119,7 @@ function pixelTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   return tex;
 }
 
-function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+export function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;

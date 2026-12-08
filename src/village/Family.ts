@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import type { GameContext } from '../game/GameContext';
 import { addContextButton } from '../ui/ContextActions';
-import { moveNpcToward, NpcModel, SpeechBubble } from './NpcModel';
+import { moveNpcToward, SpeechBubble } from './NpcModel';
 import { DavidModel } from './DavidModel';
+import { JuncalModel } from './JuncalModel';
 import { VILLAGE_ORIGIN_X, VILLAGE_ORIGIN_Z, VILLAGE_Y } from './Village';
 import { itemEmoji } from '../economy/Items';
 
@@ -138,7 +139,7 @@ const REACTIONS: Record<Exclude<FamilyEventKind, 'place'> | 'build', Reaction> =
 // Gestiona a David y Juncal con sus rutinas, diálogos, guía y recompensas.
 export class Family {
   private readonly davidModel: DavidModel;
-  private readonly juncalModel: NpcModel;
+  private readonly juncalModel: JuncalModel;
   private readonly davidBubble: SpeechBubble;
   private readonly juncalBubble: SpeechBubble;
   private readonly guideArrow: THREE.Group;
@@ -209,14 +210,7 @@ export class Family {
     this.davidModel.group.position.copy(this.davidPos);
     this.ctx.scene.add(this.davidModel.group);
 
-    this.juncalModel = new NpcModel({
-      name: 'Juncal',
-      shirtColor: 0xd63031,
-      pantsColor: 0xd63031,
-      hairColor: 0x5c3a21,
-      longHair: true,
-      dress: true,
-    });
+    this.juncalModel = new JuncalModel();
     this.juncalModel.group.position.copy(this.juncalPos);
     this.ctx.scene.add(this.juncalModel.group);
 
@@ -315,7 +309,7 @@ export class Family {
     if (pos.distanceTo(this.ctx.player.pos) < 18) {
       (speaker === 'David' ? this.davidBubble : this.juncalBubble).show(text, 4.5);
     }
-    if (speaker === 'David') this.davidModel.talk(2.5);
+    (speaker === 'David' ? this.davidModel : this.juncalModel).talk(2.5);
     if (!this.toast) {
       this.toast = document.createElement('div');
       this.toast.className = 'family-toast';
@@ -647,6 +641,7 @@ export class Family {
     this.juncalModel.group.position.copy(this.juncalPos);
     if (moving) this.juncalPhase += dt * 6;
     this.juncalModel.animateWalk(this.juncalPhase, moving);
+    this.juncalModel.tick(dt);
   }
 
   private handleJuncalInteraction(): void {
@@ -657,6 +652,7 @@ export class Family {
       this.juncalCooldown = 18;
       const scold = pickRandom(JUNCAL_LOUD_SCOLDS);
       this.juncalBubble.show(scold, 5, true);
+      this.juncalModel.scold(2.6);
       this.ctx.say(`Juncal: ${scold}`);
       this.cameraShakeTimer = 0.75;
       return;
@@ -668,6 +664,8 @@ export class Family {
       const gift = pickRandom(JUNCAL_GIFTS);
       this.ctx.inventory.add(gift.item, gift.amount);
       this.juncalBubble.show(gift.text, 5);
+      this.juncalModel.talk(2.5);
+      this.juncalModel.wave(2);
       this.ctx.say(`Juncal: ${gift.text}`);
       return;
     }
@@ -675,6 +673,8 @@ export class Family {
     if (!this.juncalBubble.active) {
       this.juncalCooldown = 12;
       this.juncalBubble.show('¡Hola, cariño! Riega y cosecha y te daré un regalo.', 4);
+      this.juncalModel.talk(2.2);
+      this.juncalModel.wave(2);
     }
   }
 
