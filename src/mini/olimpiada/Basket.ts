@@ -219,7 +219,7 @@ export function playBasket(env: GameEnv): Promise<Outcome | null> {
       let title: string;
       const lines: string[] = [];
       if (mode === 'tiros') {
-        medal = points >= 12 ? 'gold' : points >= 8 ? 'silver' : points >= 4 ? 'bronze' : null;
+        medal = points >= 11 ? 'gold' : points >= 7 ? 'silver' : points >= 4 ? 'bronze' : null;
         title = `${points} puntos en el concurso`;
         lines.push(`Canastas: ${made} de ${SHOTS.length}`);
         finish({ medal, title, lines, record: { value: points, better: 'high', text: (v) => `${v} puntos` } });

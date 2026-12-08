@@ -148,6 +148,7 @@ export class Minis {
   async play(id: string, arg?: string): Promise<void> {
     const entry = MINIS.find((m) => m.id === id);
     if (!entry) return;
+    swallowGhostClick();
     const mod = await entry.load();
     await mod.play(this.api, arg);
     this.stats.played[id] = (this.stats.played[id] ?? 0) + 1;
@@ -157,4 +158,21 @@ export class Minis {
   open(id: string, arg?: string): void {
     this.deps.play(arg ? `${id}:${arg}` : id);
   }
+}
+
+// El toque que abre un minijuego (botón del mundo que actúa al apoyar el dedo) genera después un click
+// en lo que haya debajo del dedo, que ya es el menú del minijuego. Ese click se descarta hasta el siguiente toque.
+function swallowGhostClick(): void {
+  const guard = (e: MouseEvent): void => {
+    if (e.detail === 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  const release = (): void => {
+    removeEventListener('click', guard, true);
+    removeEventListener('pointerdown', release, true);
+  };
+  addEventListener('click', guard, true);
+  addEventListener('pointerdown', release, true);
+  setTimeout(release, 1500);
 }

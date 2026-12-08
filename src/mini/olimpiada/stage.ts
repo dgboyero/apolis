@@ -193,10 +193,18 @@ export function menuButton(text: string, cls: string, onTap: () => void): HTMLBu
   b.type = 'button';
   b.className = cls;
   b.textContent = text;
-  b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  // Solo cuenta si el dedo empezó en este botón: el toque que abre el menú (botón de la puerta) no debe
+  // «atravesar» y pulsar la prueba que aparece debajo del dedo (pasaba en 780x360).
+  let armed = false;
+  b.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    armed = true;
+  });
   b.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (!b.disabled) onTap();
+    const ok = armed || e.detail === 0;
+    armed = false;
+    if (ok && !b.disabled) onTap();
   });
   return b;
 }

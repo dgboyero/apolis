@@ -293,7 +293,7 @@ module.exports = async function olimpiada(s, url) {
   // Concurso de tiros: se juega hasta sacar el oro (como un niño que lo intenta otra vez), como mucho 4 veces.
   coins = await s.inv('coins');
   let cupSeen = false, tries = 0, before = coins;
-  for (; tries < 3; tries++) {
+  for (; tries < 4; tries++) {
     if (tries) { await s.tap('.apolis-olimpiada [data-ol="otra"]', 'Otra vez'); await sleep(400); }
     before = await s.inv('coins');
     await basket(s, 'tiros');
@@ -303,7 +303,7 @@ module.exports = async function olimpiada(s, url) {
     if (/🥇/.test(txt)) break;
   }
   await s.snap('baloncesto_resultado');
-  s.ok(/🥇/.test(txt), 'concurso de tiros con oro', `intento ${Math.min(tries + 1, 3)}: ${txt}`);
+  s.ok(/🥇/.test(txt), 'concurso de tiros con oro', `intento ${Math.min(tries + 1, 4)}: ${txt}`);
   s.ok(cupSeen, 'con las tres medallas se gana la copa');
   s.ok((await s.inv('coins')) >= before + 15, 'el oro da monedas', `${before} a ${await s.inv('coins')}`);
   s.ok((await s.inv('coins')) >= coins + 35, 'oro y copa dan monedas en total', `${coins} a ${await s.inv('coins')}`);
