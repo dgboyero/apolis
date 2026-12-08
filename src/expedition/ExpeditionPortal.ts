@@ -17,6 +17,8 @@ export class ExpeditionPortal {
   private near = false;
   private time = 0;
   private recheck = 0;
+  private retry = 3;
+  private placed = false;
 
   constructor(private readonly ctx: GameContext, private readonly launch: () => void) {
     this.button = document.createElement('button');
@@ -94,6 +96,7 @@ void main(){
 
   // Busca un sitio llano y seco cerca del centro (al empezar cada partida).
   place(): void {
+    this.placed = true;
     this.spot = this.findSite();
     this.group.visible = !!this.spot;
     if (!this.spot) return;
@@ -109,6 +112,11 @@ void main(){
   update(dt: number, enabled: boolean): void {
     this.time += dt;
     this.surface.uniforms.uTime.value = this.time;
+    // Si al empezar aún no estaban cargadas las zonas, se vuelve a buscar sitio.
+    if (!this.spot && this.placed && (this.retry -= dt) <= 0) {
+      this.retry = 3;
+      this.place();
+    }
     const s = this.spot;
     if (s && (this.recheck -= dt) <= 0) {
       // Por si alguien construye debajo o encima.
@@ -129,6 +137,8 @@ void main(){
     const cx = Math.floor(SIZE_X / 2), cz = Math.floor(SIZE_Z / 2);
     const bad = new Set<Block>([Block.Water, Block.Leaves, Block.Wood, Block.Planks, Block.DungeonBrick, Block.Gold]);
     const village = this.ctx.places.get('village');
+    // Si no hay ningún sitio llano del todo, vale el menos desigual (las patas del arco tapan el desnivel).
+    let best: THREE.Vector3 | null = null, bestSpread = 3;
     for (let r = 20; r <= 70; r += 3) {
       for (let a = 0; a < 16; a++) {
         const ang = ((a + 0.5) / 16) * Math.PI * 2;
@@ -139,14 +149,16 @@ void main(){
           for (let dz = -4; dz <= 4; dz++) {
             const h = world.surfaceHeight(x + dx, z + dz);
             const top = world.get(x + dx, h - 1, z + dz);
-            if (h <= WATER_LEVEL || bad.has(top)) { ok = false; break; }
+            if (h <= WATER_LEVEL || h >= HEIGHT || bad.has(top)) { ok = false; break; }
             min = Math.min(min, h);
             max = Math.max(max, h);
           }
         }
-        if (ok && max - min === 0) return new THREE.Vector3(x + 0.5, world.surfaceHeight(x, z), z + 0.5);
+        if (!ok) continue;
+        if (max - min === 0) return new THREE.Vector3(x + 0.5, max, z + 0.5);
+        if (max - min < bestSpread) { bestSpread = max - min; best = new THREE.Vector3(x + 0.5, max, z + 0.5); }
       }
     }
-    return null;
+    return best;
   }
 }

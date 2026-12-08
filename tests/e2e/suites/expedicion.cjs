@@ -6,7 +6,11 @@ module.exports = async (s, url) => {
   await s.newGame(url);
   const vw = await s.ev(() => `${innerWidth}x${innerHeight}`);
   s.step = 'portal';
-  const spot = await s.ev(() => { const p = window.__apolis.expeditionPortal.position; return p && [p.x, p.y, p.z]; });
+  let spot = null;
+  for (let i = 0; i < 20 && !spot; i++) {
+    spot = await s.ev(() => { const p = window.__apolis.expeditionPortal.position; return p && [p.x, p.y, p.z]; });
+    if (!spot) await sleep(500);
+  }
   if (!s.ok(!!spot, 'hay portal de la Expedición en el mundo')) return;
   await s.tp(spot[0] + 1.2, spot[1] + 0.5, spot[2] + 1.2);
   await sleep(1200);
