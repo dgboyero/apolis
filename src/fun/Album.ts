@@ -53,6 +53,9 @@ const STICKERS: Sticker[] = [
   { id: 'fest_winter', emoji: '🎄', name: 'Fiesta de las luces', how: 'Juega en la fiesta de invierno', event: 'fest:winter', group: 'Fiestas' },
   { id: 'fest_gold', emoji: '🏅', name: 'Oro de feria', how: 'Gana un oro en una fiesta', event: 'festGold', group: 'Fiestas' },
   { id: 'fest_team', emoji: '🤝', name: 'Fiesta con amigos', how: 'Juega una fiesta con otro jugador', event: 'festTeam', group: 'Fiestas' },
+  { id: 'exp_visit', emoji: '🌲', name: 'Expedicionario', how: 'Entra en la Expedición por su portal', event: 'expVisit', group: 'Expedición' },
+  { id: 'exp_photos', emoji: '📷', name: 'Fotógrafo de la bahía', how: 'Fotografía a los 6 animales de la Expedición', event: 'expPhotos', group: 'Expedición' },
+  { id: 'exp_treasures', emoji: '🧭', name: 'Explorador de la bahía', how: 'Encuentra los 5 tesoros de la Expedición', event: 'expTreasures', group: 'Expedición' },
 ];
 
 function maxPetLevel(): number {

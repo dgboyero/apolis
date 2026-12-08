@@ -58,6 +58,7 @@ import { DailyReward } from './ui/DailyReward';
 import { addContextButton } from './ui/ContextActions';
 import { mountOnline } from './online/OnlineUi';
 import { Barrio } from './barrio/Barrio';
+import { ExpeditionPortal } from './expedition/ExpeditionPortal';
 import { MapView } from './ui/MapView';
 import { Granja, minesPickaxe } from './granja/Granja';
 import { Learning } from './learn/Learning';
@@ -232,6 +233,7 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
     buildSeasonal(ctx, gameSeed);
     chapters = new Chapters(ctx, (choice) => void playChapter(choice));
     chapters.build();
+    expeditionPortal.place();
     // Diversión: estrellas escondidas con sus pruebas (también son base del mundo) y muebles.
     fun.attachWorld(gameSeed, guest, guest ? (meta as { fun?: unknown } | null)?.fun : extras.fun);
   } finally {
@@ -346,6 +348,8 @@ const atmosphere = new DimensionAtmosphere(scene, hemi, sun, clouds.mesh);
 const worldHooks = new WorldHooks(() => currentGens(gameSeed));
 // Mi barrio: zona real privada, solo con cuenta permitida (paquete en Firestore, nada en el repositorio).
 const barrio = new Barrio(ctx);
+// Expedición: portal especial a una bahía con aspecto realista (src/expedition/, se carga al entrar).
+const expeditionPortal = new ExpeditionPortal(ctx, () => void playChapter({ kind: 'expedition', level: 1 }));
 // Cielo de cada dimensión (v0.9.1, src/render/SkyEnv.ts): degradado, sol o luna y ceniza, copos o esporas.
 // En el mundo principal manda el cielo de siempre (día y noche, temporada y calidad).
 const skyEnv = new SkyEnv(scene, new THREE.Fog(0, 1, 2));
@@ -582,6 +586,13 @@ async function playChapter(choice: ChapterChoice): Promise<void> {
         health.say(`¡Nivel ${level} superado! ${res.coins + 5} monedas`);
         family('chapter');
       }
+    } else if (choice.kind === 'expedition') {
+      const { playExpedition } = await import('./expedition/Expedition');
+      const res = await playExpedition(renderer);
+      if (res.coins > 0) inventory.add('coins', res.coins);
+      res.events.forEach((e) => fun.event(e));
+      health.say(res.coins > 0 ? `${res.message} (+${res.coins} monedas)` : res.message);
+      if (res.completed) family('chapter');
     } else {
       const { playRpg } = await import('./chapters/Rpg');
       const chapter = (choice.level >= 2 ? 2 : 1) as 1 | 2;
@@ -945,6 +956,7 @@ function frame(): void {
   if (active) worldHooks.update(dt, player.pos);
   dimensions.update(dt, playing && !!g && !fighting, active && !panelOpen() && !isCapturing(ctx) && !ctx.mount?.active && !g?.chapters.isMenuOpen);
   barrio.update(dt, active, active && !panelOpen() && !isCapturing(ctx) && !g?.chapters.isMenuOpen);
+  expeditionPortal.update(dt, active && !!g && !panelOpen() && !isCapturing(ctx) && !g.chapters.isMenuOpen);
   // v0.9: trozos cargados solo alrededor de los jugadores, generación con presupuesto por frame.
   const now = performance.now();
   const points = [player.pos, ...remotePlayers.list()];
@@ -989,7 +1001,7 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, barrio, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun, festivals,
+  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, barrio, expeditionPortal, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun, festivals,
     map: () => mapView,
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }

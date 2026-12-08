@@ -1,0 +1,11 @@
+Expedición: recursos de terceros (todos CC0, dominio público)
+Texturas de Poly Haven (https://polyhaven.com), licencia CC0, 1k convertidas a WebP:
+- sparse_grass (hierba): https://polyhaven.com/a/sparse_grass
+- leaves_forest_ground (suelo del bosque): https://polyhaven.com/a/leaves_forest_ground
+- cliff_side (acantilado y cueva): https://polyhaven.com/a/cliff_side
+- coast_sand_02 (arena): https://polyhaven.com/a/coast_sand_02
+- dry_river_pebbles (cantos del río): https://polyhaven.com/a/dry_river_pebbles
+- pine_bark (corteza): https://polyhaven.com/a/pine_bark
+Cielo HDRI de Poly Haven, licencia CC0, 1k:
+- qwantani_mid_morning: https://polyhaven.com/a/qwantani_mid_morning
+Animales, tesoros, árboles, agua y portal: modelos propios hechos en código.

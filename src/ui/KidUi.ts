@@ -107,6 +107,7 @@ export function mountKidUi(hooks: KidUiHooks): void {
       'Apolis, un juego hecho en familia.',
       'Mapas de Mi barrio: © colaboradores de OpenStreetMap (licencia ODbL, openstreetmap.org/copyright).',
       'Relieve: EU-DEM de Copernicus, con financiación de la Unión Europea.',
+      'Expedición: texturas y cielo de Poly Haven (polyhaven.com), licencia CC0: sparse_grass, leaves_forest_ground, cliff_side, coast_sand_02, dry_river_pebbles, pine_bark y qwantani_mid_morning.',
     ].map((l) => `<p>${l}</p>`).join('');
     const ok = document.createElement('button');
     ok.type = 'button';

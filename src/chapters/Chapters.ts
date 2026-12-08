@@ -6,7 +6,7 @@ import { Block } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL } from '../world/World';
 
 // Capítulos de otros géneros: se entra por un portal del mundo o desde el menú de capítulos.
-export type ChapterKind = 'mines' | 'platform' | 'rpg' | 'treasure' | 'race' | 'build';
+export type ChapterKind = 'mines' | 'platform' | 'rpg' | 'treasure' | 'race' | 'build' | 'expedition';
 
 export interface ChapterChoice {
   kind: ChapterKind;
@@ -242,6 +242,7 @@ export class Chapters {
       ['🗡️ Aventura 1', { kind: 'rpg', level: 1 }, true],
       ['🗡️ Aventura 2', { kind: 'rpg', level: 2 }, p.rpg >= 1],
       ['🏁 Carrera', { kind: 'race', level: 1 }, true],
+      ['🌲 Expedición', { kind: 'expedition', level: 1 }, true],
       ['🗺️ Búsqueda del tesoro', { kind: 'treasure', level: 1 }, true],
       [`🏗️ Retos de construcción${buildMedals()}`, { kind: 'build', level: 1 }, true],
     ];
