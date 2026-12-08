@@ -47,6 +47,12 @@ const FOODS = [
   { item: 'bread', hearts: 3 },
   { item: 'apple', hearts: 1 },
   { item: 'grilled_fish', hearts: 2 },
+  { item: 'dish_soup', hearts: 3 },
+  { item: 'dish_salad', hearts: 3 },
+  { item: 'dish_cornbread', hearts: 3 },
+  { item: 'dish_cake', hearts: 4 },
+  { item: 'dish_pie', hearts: 4 },
+  { item: 'dish_shake', hearts: 3 },
 ] as const;
 
 // Otros módulos pueden añadir cosas al final de «Mis cosas» (por ejemplo el walkie de la familia).

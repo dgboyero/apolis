@@ -48,6 +48,13 @@ export const EXTRA_ITEMS: readonly ExtraItem[] = [
   { id: 'fish_moon', name: 'Pez luna', emoji: '🌙', description: 'Solo pica de noche.' },
   { id: 'fish_star', name: 'Pez estrella dorado', emoji: '⭐', description: 'Rarísimo. ¡Un tesoro!' },
   { id: 'grilled_fish', name: 'Pescado asado', emoji: '🍢', description: 'Recupera 2 corazones.' },
+  // Platos de la cocina (minijuego src/mini/cocina/).
+  { id: 'dish_soup', name: 'Sopa de huerta', emoji: '🍲', description: 'Recupera 3 corazones.' },
+  { id: 'dish_salad', name: 'Ensalada', emoji: '🥗', description: 'Recupera 3 corazones.' },
+  { id: 'dish_cornbread', name: 'Pan de maíz', emoji: '🍞', description: 'Recupera 3 corazones.' },
+  { id: 'dish_cake', name: 'Tarta de fresas', emoji: '🍰', description: 'Recupera 4 corazones.' },
+  { id: 'dish_pie', name: 'Pastel de calabaza', emoji: '🥧', description: 'Recupera 4 corazones.' },
+  { id: 'dish_shake', name: 'Batido de frutas', emoji: '🥤', description: 'Recupera 3 corazones.' },
 ];
 
 // Calidad de la cosecha: «tomato@2» es un tomate de plata y «tomato@3» de oro.

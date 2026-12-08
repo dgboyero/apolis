@@ -7,6 +7,7 @@ const PRICES: Record<string, number> = {
   truffle: 40, wool: 15, melon: 14, sunflower: 8, blueberry: 10, grilled_fish: 12,
   fish_sardine: 6, fish_trout: 9, fish_sun: 10, fish_bream: 12, fish_salmon: 14, fish_carp: 5,
   fish_cod: 12, fish_ice: 18, fish_moon: 25, fish_star: 60,
+  dish_soup: 20, dish_salad: 22, dish_cornbread: 18, dish_cake: 30, dish_pie: 34, dish_shake: 30,
 };
 
 export interface SellRow { item: Block | string; name: string; emoji: string; price: number }
