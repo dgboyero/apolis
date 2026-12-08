@@ -95,3 +95,7 @@ body .chapter-menu button { min-height: 56px; }
 }
 /* Los avisos se leen aunque haya botones o el mapa del tesoro debajo */
 #message { z-index: 17; pointer-events: none; }
+/* v0.9.1: en móviles bajos (780x360) el aviso sube y no pisa las filas de botones del centro */
+@media (max-height: 420px) and (orientation: landscape) {
+  #message { top: 24%; font-size: 22px; }
+}
