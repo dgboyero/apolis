@@ -20,4 +20,9 @@ export const MINIS: MiniEntry[] = [
   { id: 'aventura', title: 'Aventuras encadenadas', emoji: '🗝️', load: () => import('./aventura/Aventura') },
   // Juegos sueltos (feat/mini2-juegos).
   { id: 'vagonetas', title: 'Vagonetas', emoji: '⛏️', load: () => import('./vagonetas/Vagonetas') },
+  { id: 'arco', title: 'Tiro con arco', emoji: '🏹', load: () => import('./arco/Arco') },
+  { id: 'memoria', title: 'Memoria', emoji: '🃏', load: () => import('./memoria/Memoria') },
+  { id: 'cocina', title: 'Cocina', emoji: '🍳', load: () => import('./cocina/Cocina') },
+  { id: 'concurso', title: 'Concurso', emoji: '🎤', load: () => import('./concurso/Concurso') },
+  { id: 'escondite', title: 'Escondite', emoji: '🙈', load: () => import('./escondite/Escondite'), needsFriends: true },
 ];
