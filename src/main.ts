@@ -74,6 +74,7 @@ import { GiantBosses } from './bosses/GiantBosses';
 import { Museum } from './museum/Museum';
 import { chapterExtras } from './chapters/Chapters';
 import { dimAt } from './world/gen/ChunkGen';
+import { SharedRules } from './game/SharedRules';
 
 // Modo de prueba (navegador automático o ?debug): nunca capturar el ratón, para no atrapar el cursor del PC.
 if (navigator.webdriver || new URLSearchParams(location.search).has('debug')) {
@@ -343,6 +344,11 @@ const fun = new Fun(ctx, { net, remotePlayers, sfxVolume: () => (audio.getMode()
   // Montar la mascota: no en luchas, capítulos ni minijuegos, ni a la vez que el gran dragón.
   canRide: (): boolean => playing && !fighting && !inChapter && !dimensions.busy && !ctx.mount?.active && !isCapturing(ctx) });
 entitySync.onFun = (message, from) => fun.receive(message, from);
+// Modo pacífico y dificultad desde «Más»: en partida compartida vale para todos y se guarda con el mundo.
+const rules = new SharedRules({
+  settings, shared: () => net.isGuest || net.isHost || familia.active, myName: () => myName(), send: (m) => fun.sendEvent(m),
+});
+fun.incoming.add((_id, m) => { if (m.t === 'funx' && 'dif' in m) rules.receive(m); });
 // Fiestas de la aldea por estación (src/festivals/): calendario, aviso, decoración, música y minijuegos.
 const festivals = new Festivals({ fun, family: () => game?.family ?? null, play: (s) => audio.play(s), inMainWorld: () => dimAt(player.pos.x) === Dim.Main, canPlay: (): boolean => !blocked() });
 chapterExtras.push({ id: 'fest', label: () => festivals.bookLabel(), run: () => festivals.open() });
@@ -391,7 +397,7 @@ dimensions.onChange((_d, env) => {
 net.getMeta = () => (game ? {
   structures: game.structures, seasonal: game.seasonal?.serialize(), portals: game.chapters.serialize(),
   village: { placement: game.village.serialize().placement }, animals: game.animals.serialize().origin,
-  chests: game.crafting.chests.serialize(), fun: fun.serialize(),
+  chests: game.crafting.chests.serialize(), fun: fun.serialize(), dif: settings.difficulty,
 } : null);
 
 // Banderas: una por jugador, se ven y se mueven en todos los móviles de la partida.
@@ -676,10 +682,19 @@ fun.mathLock = (title, onOk) => {
 };
 mapView.extraMarkers.add(() => fun.mapMarkers());
 mapView.extraMarkers.add(() => [...giants.mapMarkers(), ...museum.mapMarkers()]);
-mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest, settings: () => familia.openSettings() });
+mountKidUi({
+  academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest, settings: () => familia.openSettings(),
+  rules: { get: () => rules.difficulty, set: (d) => rules.change(d), shared: () => net.isGuest || net.isHost || familia.active },
+  exitToMenu: () => void exitToMenu(),
+});
 mountFullscreen();
 const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen || festivals.isOpen || museum.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || dimensions.busy || dimensions.portals.isChoosing || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
+// Con cualquier menú o panel abierto (Más, Ajustes, mochila, tienda, mapa, libro, museo, retos, diálogos)
+// nada quita vida. Health lo mira en su único punto de daño y da 1 s de gracia al cerrar.
+const menuOpen = () => panelOpen() || !!game?.chapters.isMenuOpen ||
+  !!document.querySelector('dialog[open], .chapter-menu:not([hidden]), .daily-overlay');
+health.guard = menuOpen;
 
 input.onSelect = (i) => {
   if (!panelOpen()) hotbar.select(i);
@@ -800,6 +815,7 @@ const collect = (): SaveData => {
     extras.fun = fun.serialize();
   }
   extras.flags = flags.serialize();
+  extras.difficulty = settings.difficulty;
   return {
     version: 1,
     seed: gameSeed,
@@ -851,6 +867,8 @@ const lobby = new Lobby(startEl, net, async () => {
     renderer.domElement.requestPointerLock();
   }
   isGuest = net.isGuest;
+  // En la partida de otro manda la dificultad del anfitrión.
+  if (isGuest) rules.adopt((net.hostMeta as { dif?: unknown } | null)?.dif);
   const save = await savedGame;
   if (isGuest) gameSeed = net.seed;
   game ??= buildGame(isGuest ? null : save, isGuest);
@@ -904,6 +922,8 @@ const familia = mountFamilia({
   useSave: async (s) => {
     await savedGame;
     applySave(s);
+    // El mundo de la familia lleva su propia dificultad (la cambia cualquiera desde «Más»).
+    rules.adopt(s.extras.difficulty);
     savedGame = Promise.resolve(s);
   },
   saveGame, localSlot: SAVE_SLOT, audio, input, renderer, chooseGrade: () => void learning.pad.chooseGrade(),
@@ -917,6 +937,35 @@ const familia = mountFamilia({
     return true;
   },
 });
+
+// Salir al menú principal (menú «Más»). Volver sin recargar exigiría deshacer la partida montada (aldea,
+// dimensiones, red), así que se guarda todo y se recarga limpio en la pantalla de inicio.
+let exiting = false;
+async function exitToMenu(): Promise<void> {
+  if (exiting) return;
+  exiting = true;
+  health.say('Guardando…');
+  const timeout = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+  try {
+    stopAuto();
+    if (familia.active) {
+      // Guarda el mundo de la familia en la nube y deja la sala: si eras el anfitrión, otro toma el relevo.
+      await Promise.race([familia.leaveToMenu(), timeout(8000)]);
+    } else {
+      await familia.leaveToMenu();
+      if (playing && !isGuest && game) {
+        // Deja terminar un autoguardado en marcha y guarda lo último.
+        await timeout(300);
+        await saveGame.save(SAVE_SLOT, collect()).catch(() => {});
+        const svc = await online.ready;
+        if (svc?.signedIn) await Promise.race([svc.syncNow(), timeout(6000)]);
+      }
+      net.close();
+    }
+  } finally {
+    location.reload();
+  }
+}
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;

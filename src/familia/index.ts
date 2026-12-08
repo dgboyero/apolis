@@ -13,6 +13,9 @@ export interface Familia {
   readonly active: boolean;
   openSettings(): void;
   entered(): void;
+  // Salir al menú principal: guarda el mundo de la familia, deja la sala (el relevo lo toma otro) y
+  // marca que al recargar no se vuelva a entrar solo. En la pantalla de inicio sale «Volver al mundo de la familia».
+  leaveToMenu(): Promise<void>;
   debug(): unknown;
 }
 
@@ -427,6 +430,11 @@ export function mountFamilia(deps: FamiliaDeps): Familia {
     },
     openSettings,
     entered: () => api?.entered(),
+    leaveToMenu: async () => {
+      const engaged = !!api?.engaged;
+      if (engaged) await api!.leave().catch((e) => console.warn('Familia: salir', e));
+      try { if (engaged || signedIn()) sessionStorage.setItem(OFF_KEY, '1'); } catch { /* nada */ }
+    },
     // Solo pruebas: estado interno de la reconexión (rol, relevo en curso, anfitrión perdido).
     debug: () => api,
   };

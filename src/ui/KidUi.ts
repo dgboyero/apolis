@@ -10,6 +10,14 @@ export interface KidUiHooks {
   isGuest: () => boolean;
   // Ajustes (src/familia/): nombre, color, sonido, cámara, calidad, mundo de la familia y cuenta.
   settings?: () => void;
+  // Modo pacífico y dificultad sin salir del juego (src/game/SharedRules.ts). En partida compartida, para todos.
+  rules?: {
+    get: () => 'peaceful' | 'easy' | 'normal' | 'hard';
+    set: (d: 'peaceful' | 'easy' | 'normal' | 'hard') => void;
+    shared: () => boolean;
+  };
+  // Guarda la partida y vuelve a la pantalla de inicio.
+  exitToMenu?: () => void;
 }
 
 export function mountKidUi(hooks: KidUiHooks): void {
@@ -46,6 +54,15 @@ export function mountKidUi(hooks: KidUiHooks): void {
       list.appendChild(b);
       return b;
     };
+    // Lo primero, a la vista sin desplazar en el móvil en horizontal.
+    if (hooks.exitToMenu) {
+      const exit = row('🏠', 'Salir al menú principal', () => {
+        exit.disabled = true;
+        exit.innerHTML = '<span>💾</span> Guardando…';
+        hooks.exitToMenu!();
+      }, 'wide');
+      exit.dataset.exitMenu = '';
+    }
     if (audioBtn) {
       const on = !/🔇/.test(audioBtn.textContent ?? '');
       const b = row(on ? '🔊' : '🔇', on ? 'Sonido: sí' : 'Sonido: no', () => {
@@ -55,6 +72,7 @@ export function mountKidUi(hooks: KidUiHooks): void {
       });
     }
     if (hooks.settings) row('⚙️', 'Ajustes', () => { menu.close(); hooks.settings!(); }).dataset.settingsOpen = '';
+    if (hooks.rules) rulesRows(list, hooks.rules);
     row('🎓', 'Academia de mates', () => { menu.close(); hooks.academy(); });
     row('🎒', 'Cambiar mi curso', () => { menu.close(); hooks.chooseGrade(); });
     row('⛶', 'Pantalla completa', () => {
@@ -150,6 +168,48 @@ export function mountKidUi(hooks: KidUiHooks): void {
     arrangeHud(bar, more, help);
   }, 300);
   setupTools();
+}
+
+// Modo pacífico (sí o no) y nivel de dificultad. Pacífico es la dificultad 'peaceful' de Settings.
+function rulesRows(list: HTMLElement, rules: NonNullable<KidUiHooks['rules']>): void {
+  let lastLevel: 'easy' | 'normal' | 'hard' = rules.get() === 'peaceful' ? 'normal' : rules.get() as 'easy' | 'normal' | 'hard';
+  const box = document.createElement('div');
+  box.className = 'kid-rules';
+  const peace = document.createElement('button');
+  peace.type = 'button';
+  peace.dataset.peaceful = '';
+  const levels = document.createElement('div');
+  levels.className = 'kid-levels';
+  const names: Array<['easy' | 'normal' | 'hard', string]> = [['easy', 'Fácil'], ['normal', 'Normal'], ['hard', 'Difícil']];
+  const levelButtons = names.map(([d, label]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.dataset.difficulty = d;
+    b.addEventListener('click', (e) => { e.stopPropagation(); lastLevel = d; rules.set(d); paint(); });
+    return b;
+  });
+  const note = document.createElement('small');
+  const paint = () => {
+    const now = rules.get();
+    if (now !== 'peaceful') lastLevel = now;
+    const on = now === 'peaceful';
+    peace.innerHTML = `<span>${on ? '🕊️' : '👾'}</span> Modo pacífico: ${on ? 'sí' : 'no'}`;
+    peace.classList.toggle('sel', on);
+    levelButtons.forEach((b) => b.classList.toggle('sel', !on && b.dataset.difficulty === now));
+    note.textContent = rules.shared() ? 'Cambia para todos los que juegan contigo' : 'Sin monstruos en modo pacífico';
+  };
+  peace.addEventListener('click', (e) => {
+    e.stopPropagation();
+    rules.set(rules.get() === 'peaceful' ? lastLevel : 'peaceful');
+    paint();
+  });
+  const label = document.createElement('b');
+  label.textContent = 'Dificultad:';
+  levels.append(label, ...levelButtons);
+  box.append(peace, levels, note);
+  list.appendChild(box);
+  paint();
 }
 
 // Libro y mapa van en la misma fila que «Más» y «Ayuda». El reloj y «Dormir» se marcan para el CSS.
@@ -394,6 +454,13 @@ function injectStyles(): void {
   .kid-list{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .kid-list button{min-height:56px;border:0;border-radius:14px;background:#e3ecf7;color:#172234;font:700 18px system-ui,sans-serif;text-align:left;padding:4px 12px}
   .kid-list button span{font-size:24px;margin-right:4px}
+  .kid-list button.wide{grid-column:1/-1;background:#dff3e6}
+  .kid-rules{grid-column:1/-1;display:grid;grid-template-columns:1fr 1.6fr;gap:6px 8px;align-items:center;padding:6px;border-radius:14px;background:#f2f6fb}
+  .kid-rules small{grid-column:1/-1;color:#415066;font:600 14px system-ui,sans-serif}
+  .kid-levels{display:flex;gap:6px;align-items:center}
+  .kid-levels b{font:700 15px system-ui,sans-serif;color:#172234}
+  .kid-list .kid-levels button{flex:1;min-height:48px;text-align:center;padding:2px 6px;font-size:16px}
+  .kid-list button.sel{outline:4px solid #f0a500;background:#fff4d6}
   .kid-list button.danger{background:#fde2e2;color:#8a1c1c;grid-column:1/-1}
   .kid-help-body p{margin:4px 0 8px;line-height:1.35}
   .kid-ok{display:block;width:100%;min-height:56px;border:0;border-radius:14px;background:#2e9d57;color:#fff;font:800 20px system-ui,sans-serif}

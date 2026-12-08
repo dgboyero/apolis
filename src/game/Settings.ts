@@ -13,7 +13,7 @@ const MODES: Array<[Mode, string]> = [
   ['survival', 'Supervivencia'],
   ['creative', 'Creativo'],
 ];
-const DIFFICULTIES: Array<[Difficulty, string]> = [
+export const DIFFICULTIES: Array<[Difficulty, string]> = [
   ['peaceful', 'Pacífico'],
   ['easy', 'Fácil'],
   ['normal', 'Normal'],
@@ -40,7 +40,7 @@ export function loadSettings(): Settings {
   }
 }
 
-function saveSettings(s: Settings): void {
+export function saveSettings(s: Settings): void {
   localStorage.setItem(KEY, JSON.stringify(s));
 }
 
