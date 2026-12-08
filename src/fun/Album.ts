@@ -47,6 +47,12 @@ const STICKERS: Sticker[] = [
   { id: 'monster_25', emoji: '🛡️', name: 'Héroe', how: 'Vence a 25 monstruos', event: 'monster', need: 25, group: 'Aventura' },
   { id: 'fight', emoji: '🥊', name: 'Campeón', how: 'Gana una lucha', event: 'fight:win', group: 'Aventura' },
   { id: 'chapter', emoji: '📖', name: 'Aventurero', how: 'Juega un capítulo del libro', event: 'chapter', group: 'Aventura' },
+  { id: 'fest_spring', emoji: '🌸', name: 'Feria de las flores', how: 'Juega en la fiesta de primavera', event: 'fest:spring', group: 'Fiestas' },
+  { id: 'fest_summer', emoji: '🌊', name: 'Fiesta del mar', how: 'Juega en la fiesta de verano', event: 'fest:summer', group: 'Fiestas' },
+  { id: 'fest_autumn', emoji: '🎃', name: 'Feria de la cosecha', how: 'Juega en la fiesta de otoño', event: 'fest:autumn', group: 'Fiestas' },
+  { id: 'fest_winter', emoji: '🎄', name: 'Fiesta de las luces', how: 'Juega en la fiesta de invierno', event: 'fest:winter', group: 'Fiestas' },
+  { id: 'fest_gold', emoji: '🏅', name: 'Oro de feria', how: 'Gana un oro en una fiesta', event: 'festGold', group: 'Fiestas' },
+  { id: 'fest_team', emoji: '🤝', name: 'Fiesta con amigos', how: 'Juega una fiesta con otro jugador', event: 'festTeam', group: 'Fiestas' },
 ];
 
 function maxPetLevel(): number {

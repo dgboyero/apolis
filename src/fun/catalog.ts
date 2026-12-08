@@ -7,6 +7,7 @@ export interface CatalogItem {
   emoji: string;
   price: number;
   star?: boolean;
+  fest?: boolean; // se gana en las fiestas de la aldea
   color?: number;
 }
 
@@ -60,6 +61,11 @@ export const FURNITURE: CatalogItem[] = [
   { id: 'fishbowl', name: 'Pecera', emoji: '🐠', price: 25 },
   { id: 'furn_lamp_star', name: 'Lámpara estrella', emoji: '🌟', price: 0, star: true },
   { id: 'furn_trophy', name: 'Trofeo de estrellas', emoji: '🏆', price: 0, star: true },
+  // Exclusivos de las fiestas (medalla de oro).
+  { id: 'fest_flowers', name: 'Carrito de flores', emoji: '💐', price: 0, star: true, fest: true },
+  { id: 'fest_boat', name: 'Barquita de feria', emoji: '⛵', price: 0, star: true, fest: true },
+  { id: 'fest_pumpkin', name: 'Calabaza farol', emoji: '🎃', price: 0, star: true, fest: true },
+  { id: 'fest_snowman', name: 'Muñeco de nieve', emoji: '⛄', price: 0, star: true, fest: true },
 ];
 
 // Premio cada 5 estrellas: monedas extra y algo especial.

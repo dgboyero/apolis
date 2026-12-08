@@ -64,6 +64,9 @@ import { Learning } from './learn/Learning';
 import { mountKidUi } from './ui/KidUi';
 import { mountFamilia } from './familia';
 import { Fun } from './fun/Fun';
+import { Festivals } from './festivals/Festivals';
+import { chapterExtras } from './chapters/Chapters';
+import { Dim, dimAt } from './world/gen/ChunkGen';
 
 // Modo de prueba (navegador automático o ?debug): nunca capturar el ratón, para no atrapar el cursor del PC.
 if (navigator.webdriver || new URLSearchParams(location.search).has('debug')) {
@@ -277,6 +280,7 @@ function buildGame(save: SaveData | null, guest: boolean): Game {
   // Un solo tablón en la aldea: encargos de la granja y retos de mates en dos pestañas.
   learning.boardInVillage = true;
   g.granja.village.mathBoard = { label: () => learning.boardLabel(), ready: () => learning.boardReady(), open: () => learning.openBoardChallenge() };
+  g.granja.village.festBoard = { render: (section, close) => festivals.renderBoard(section, close) };
   applyArmor(ctx);
   inventory.onChange(() => applyArmor(ctx));
   // Multijugador: el anfitrión mueve monstruos y animales y guarda los cofres. El invitado ve copias.
@@ -324,6 +328,9 @@ const entitySync = new EntitySync(net, remotePlayers);
 // Diversión (src/fun/): mascota, estrellas, carreras de dragón, ropa, muebles y álbum.
 const fun = new Fun(ctx, { net, remotePlayers, sfxVolume: () => (audio.getMode() === 'mute' ? 0 : audio.getSfxVolume()), canPlay: (): boolean => !blocked() });
 entitySync.onFun = (message, from) => fun.receive(message, from);
+// Fiestas de la aldea por estación (src/festivals/): calendario, aviso, decoración, música y minijuegos.
+const festivals = new Festivals({ fun, family: () => game?.family ?? null, play: (s) => audio.play(s), inMainWorld: () => dimAt(player.pos.x) === Dim.Main, canPlay: (): boolean => !blocked() });
+chapterExtras.push({ id: 'fest', label: () => festivals.bookLabel(), run: () => festivals.open() });
 // El anfitrión monta su partida antes de mandar el mundo: así el amigo recibe aldea y estructuras
 // aunque se una antes de que el anfitrión pulse Entrar.
 net.beforeSend = () => {
@@ -612,7 +619,7 @@ function updateMood(dt: number): void {
   };
   const xmas = near('xmas1', 22) || near('xmas2', 19) || near('xmas3', 19);
   const dungeon = player.pos.y < 10 || [1, 2, 3, 4].some((i) => near(`dungeon${i}`, 8));
-  audio.setMood(dungeon ? 'dungeon' : xmas ? 'christmas' : dayNight.isNight ? 'night' : near('village', 30) ? 'village' : 'day');
+  audio.setMood(festivals.mood() ?? (dungeon ? 'dungeon' : xmas ? 'christmas' : dayNight.isNight ? 'night' : near('village', 30) ? 'village' : 'day'));
 }
 
 // Retos de mates (src/learn/) y ayudas para niños (src/ui/KidUi.ts).
@@ -625,7 +632,7 @@ fun.mathLock = (title, onOk) => {
 };
 mapView.extraMarkers.add(() => fun.mapMarkers());
 mountKidUi({ academy: () => learning.openAcademy(), chooseGrade: () => void learning.pad.chooseGrade(), isGuest: () => isGuest, settings: () => familia.openSettings() });
-const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen);
+const panelOpen = () => !!game && (game.crafting.isOpen || game.shop.isOpen || game.shippingBin.isOpen || mapView.isOpen || game.granja.isOpen || learning.isOpen || fun.isOpen || festivals.isOpen);
 const blocked = () => !playing || !game || fighting || inChapter || dimensions.busy || dimensions.portals.isChoosing || !!game.chapters.isMenuOpen || panelOpen() || isCapturing(ctx) || !!ctx.mount?.active;
 
 input.onSelect = (i) => {
@@ -820,6 +827,7 @@ const lobby = new Lobby(startEl, net, async () => {
   if (localStorage.getItem('apolis.buildChallenge')) void startBuildChallenges(false).catch(() => {});
   dailyReward.arm();
   fun.start();
+  festivals.start();
   familia.entered();
 });
 // Selector de modo y dificultad dentro de la pantalla de inicio, debajo del nombre.
@@ -981,7 +989,7 @@ renderer.setAnimationLoop(frame);
 
 // Solo para pruebas automáticas: ?debug expone algunas piezas en window.
 if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, barrio, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun,
+  Object.assign(window, { __apolis: { gens: () => currentGens(gameSeed), dimensions, barrio, worldHooks, startFight, playChapter, player, world, ctx, net, game: () => game, worldMesh, renderer, input, builds: () => buildChallenges, fun, festivals,
     map: () => mapView,
     audioMood: () => (audio as unknown as { currentMood: string | null }).currentMood, hunt: () => treasureHunt } });
 }

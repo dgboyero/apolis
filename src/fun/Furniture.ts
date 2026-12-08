@@ -102,6 +102,33 @@ export function buildFurniture(id: string): THREE.Group {
       add(0xffc800, 0.28, 0.6, 0, 0.1, 0.2, 0.1, true);
       add(0xffc800, -0.28, 0.6, 0, 0.1, 0.2, 0.1, true);
       break;
+    case 'fest_flowers':
+      add(wood, 0, 0, 0, 0.9, 0.5, 0.6);
+      for (const [x, c] of [[-0.3, 0xff5ca8], [0, 0xffd23f], [0.3, 0xb388ff]] as const) {
+        add(0x2e9d5b, x, 0.5, 0, 0.06, 0.3, 0.06);
+        add(c, x, 0.8, 0, 0.22, 0.18, 0.22, true);
+      }
+      for (const x of [-0.38, 0.38]) add(0x333333, x, 0, 0.32, 0.12, 0.3, 0.06);
+      break;
+    case 'fest_boat':
+      add(0x1d4ed8, 0, 0, 0, 0.9, 0.25, 0.45);
+      add(0xffffff, 0, 0.25, 0, 0.8, 0.08, 0.38);
+      add(0x6b4226, 0, 0.3, 0, 0.06, 0.8, 0.06);
+      add(0xff595e, 0.15, 0.5, 0, 0.28, 0.45, 0.03);
+      break;
+    case 'fest_pumpkin':
+      add(0xf57c00, 0, 0, 0, 0.7, 0.55, 0.7);
+      add(0x4e7a27, 0, 0.55, 0, 0.1, 0.18, 0.1);
+      add(0xffe066, 0, 0.18, -0.36, 0.36, 0.12, 0.02, true);
+      for (const x of [-0.14, 0.14]) add(0xffe066, x, 0.34, -0.36, 0.1, 0.1, 0.02, true);
+      break;
+    case 'fest_snowman':
+      add(0xffffff, 0, 0, 0, 0.7, 0.6, 0.7);
+      add(0xffffff, 0, 0.6, 0, 0.48, 0.45, 0.48);
+      add(0xff7043, 0, 0.8, -0.3, 0.08, 0.08, 0.2);
+      add(0x263238, 0, 1.05, 0, 0.4, 0.3, 0.4);
+      add(0xd62828, 0, 0.58, 0, 0.52, 0.08, 0.52);
+      break;
     default:
       add(wood, 0, 0, 0, 0.6, 0.6, 0.6);
   }
@@ -297,7 +324,7 @@ export class Furniture {
       const name = document.createElement('b');
       name.textContent = item.name;
       const small = document.createElement('small');
-      small.textContent = n ? `Tienes ${n}` : item.star ? 'Se gana con estrellas' : `${item.price} 🪙`;
+      small.textContent = n ? `Tienes ${n}` : item.fest ? 'Se gana en las fiestas' : item.star ? 'Se gana con estrellas' : `${item.price} 🪙`;
       card.append(big, name, small);
       if (n > 0) {
         const put = funButton('Poner', 'fun-go', () => this.place(item));

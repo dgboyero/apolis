@@ -66,6 +66,9 @@ function buildMedals(): string {
 }
 
 // Posición guardada de los portales: [x, y, z] de cada uno.
+// Entradas extra del libro que ponen otros módulos (por ejemplo la fiesta de la estación).
+export const chapterExtras: Array<{ id: string; label: () => string; run: () => void }> = [];
+
 export type PortalsSave = Array<[number, number, number]>;
 
 const CHAPTER_ART: Record<string, string> = {
@@ -260,6 +263,19 @@ export class Chapters {
         if (this.menu.hidden) return;
         this.menu.hidden = true;
         this.launch(choice);
+      });
+      this.menu.appendChild(b);
+    }
+    for (const extra of chapterExtras) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = extra.label();
+      b.dataset.chapterExtra = extra.id;
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      bindTap(b, () => {
+        if (this.menu.hidden) return;
+        this.menu.hidden = true;
+        extra.run();
       });
       this.menu.appendChild(b);
     }

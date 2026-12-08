@@ -81,8 +81,10 @@ export class VillageLife {
   private nearFriend: Friend | null = null;
   private view: 'board' | 'gift' | 'geode' | null = null;
   // Un solo tablón en la aldea con dos pestañas: encargos de la granja y retos de mates (src/learn/).
-  private boardTab: 'tasks' | 'maths' = 'tasks';
+  private boardTab: 'tasks' | 'maths' | 'fest' = 'tasks';
   mathBoard: { label: () => string; ready: () => boolean; open: () => void } | null = null;
+  // Pestaña de fiestas (src/festivals/): calendario y botón para jugar.
+  festBoard: { render: (section: HTMLElement, close: () => void) => void } | null = null;
   private checkTimer = 0;
   delivered = 0;
 
@@ -207,11 +209,14 @@ export class VillageLife {
   }
 
   private boardTabs(section: HTMLElement): void {
-    if (!this.mathBoard) return;
+    if (!this.mathBoard && !this.festBoard) return;
     const tabs = document.createElement('div');
     tabs.className = 'board-tabs';
     Object.assign(tabs.style, { display: 'flex', gap: '8px', marginBottom: '8px' });
-    for (const [id, label] of [['tasks', '📦 Encargos'], ['maths', '🧮 Retos de mates']] as const) {
+    const list: Array<readonly ['tasks' | 'maths' | 'fest', string]> = [['tasks', '📦 Encargos']];
+    if (this.mathBoard) list.push(['maths', '🧮 Mates']);
+    if (this.festBoard) list.push(['fest', '🎪 Fiestas']);
+    for (const [id, label] of list) {
       const b = economyButton(label, () => {
         this.boardTab = id;
         this.render();
@@ -240,6 +245,16 @@ export class VillageLife {
   }
 
   private renderBoard(): void {
+    if (this.festBoard && this.boardTab === 'fest') {
+      const section = document.createElement('section');
+      this.boardTabs(section);
+      this.festBoard.render(section, () => {
+        this.panel.close();
+        this.view = null;
+      });
+      this.panel.replaceContent(section);
+      return;
+    }
     if (this.mathBoard && this.boardTab === 'maths') {
       this.renderMaths();
       return;

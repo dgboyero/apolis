@@ -28,7 +28,11 @@ export type MusicMood =
   | 'village'
   | 'dungeon'
   | 'christmas'
-  | 'fight';
+  | 'fight'
+  | 'fest_spring'
+  | 'fest_summer'
+  | 'fest_autumn'
+  | 'fest_winter';
 
 export type AudioMode = 'all' | 'sfx' | 'mute';
 
@@ -165,6 +169,71 @@ const MOOD_CONFIGS: Record<MusicMood, MoodConfig> = {
     restChance: 0.12,
     sparkleChance: 0.1,
     pulseChance: 0.72,
+  },
+  // Fiestas de la aldea: una música alegre por estación.
+  fest_spring: {
+    scale: [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5],
+    bassNotes: [130.81, 174.61, 196.0, 130.81],
+    padChord: [261.63, 329.63],
+    tempoMs: 300,
+    melodyWave: 'triangle',
+    bassWave: 'triangle',
+    padWave: 'sine',
+    padFilterHz: 1000,
+    melodyGain: 0.14,
+    bassGain: 0.09,
+    padGain: 0.05,
+    restChance: 0.15,
+    sparkleChance: 0.35,
+    pulseChance: 0.3,
+  },
+  fest_summer: {
+    scale: [392.0, 440.0, 493.88, 587.33, 659.25, 783.99],
+    bassNotes: [98.0, 130.81, 146.83, 98.0],
+    padChord: [196.0, 293.66],
+    tempoMs: 260,
+    melodyWave: 'square',
+    bassWave: 'triangle',
+    padWave: 'triangle',
+    padFilterHz: 1100,
+    melodyGain: 0.09,
+    bassGain: 0.1,
+    padGain: 0.045,
+    restChance: 0.2,
+    sparkleChance: 0.15,
+    pulseChance: 0.6,
+  },
+  fest_autumn: {
+    scale: [440.0, 493.88, 523.25, 587.33, 659.25, 698.46],
+    bassNotes: [110.0, 87.31, 98.0, 82.41],
+    padChord: [220.0, 261.63],
+    tempoMs: 340,
+    melodyWave: 'triangle',
+    bassWave: 'sine',
+    padWave: 'triangle',
+    padFilterHz: 800,
+    melodyGain: 0.13,
+    bassGain: 0.1,
+    padGain: 0.05,
+    restChance: 0.22,
+    sparkleChance: 0.25,
+    pulseChance: 0.45,
+  },
+  fest_winter: {
+    scale: [659.25, 739.99, 783.99, 880.0, 987.77, 1174.66],
+    bassNotes: [146.83, 196.0, 220.0, 164.81],
+    padChord: [293.66, 440.0],
+    tempoMs: 330,
+    melodyWave: 'sine',
+    bassWave: 'triangle',
+    padWave: 'sine',
+    padFilterHz: 1000,
+    melodyGain: 0.14,
+    bassGain: 0.08,
+    padGain: 0.055,
+    restChance: 0.18,
+    sparkleChance: 0.6,
+    pulseChance: 0.25,
   },
 };
 
