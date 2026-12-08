@@ -158,10 +158,12 @@ export class Online {
     this.fs = getFirestore(app);
     this.db = getDatabase(app);
     // Pruebas con los emuladores de Firebase: ?emu (solo conecta con este ordenador).
+    // ?emu=200 suma 200 a los puertos (emuladores propios de una prueba sin tocar los de otra).
     if (params.has('emu')) {
-      connectAuthEmulator(this.auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-      connectFirestoreEmulator(this.fs, '127.0.0.1', 8085);
-      connectDatabaseEmulator(this.db, '127.0.0.1', 9000);
+      const plus = Math.max(0, Math.min(1000, Number(params.get('emu')) || 0));
+      connectAuthEmulator(this.auth, `http://127.0.0.1:${9099 + plus}`, { disableWarnings: true });
+      connectFirestoreEmulator(this.fs, '127.0.0.1', 8085 + plus);
+      connectDatabaseEmulator(this.db, '127.0.0.1', 9000 + plus);
     }
     onAuthStateChanged(this.auth, (user) => void this.onUser(user));
     addEventListener('visibilitychange', () => {

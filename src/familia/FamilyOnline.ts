@@ -11,6 +11,7 @@ import type { SaveData } from '../save/SaveGame';
 import { World } from '../world/World';
 import { gensFor } from '../world/gen/WorldGens';
 import { readPrefs, storePrefs, loadPrefs, NAME_KEY } from './Prefs';
+import { PendingEdits, replayStash, TEXT_BACK, TEXT_HOST_BACK, TEXT_OFFLINE } from './Reconnect';
 import type { BackupInfo, FamiliaDeps, FamilyApi, FamilyRole, Prefs, StartUi } from './types';
 
 // Mundo de la familia (v0.8.5). Ver docs/FAMILIA.md.
@@ -224,7 +225,15 @@ export class FamilySession implements FamilyApi {
     this.uid = online.uid!;
     this.cloud = new FamilyCloud(fs, this.uid);
     deps.net.onSessionEnd = (_reason, role) => void this.onLost(role);
+    this.pending = new PendingEdits(deps.world);
+    // El móvil avisa antes que la base de datos de que se fue la red: se empieza a apuntar ya.
+    addEventListener('offline', () => { if (this.engaged) this.pending.start(); });
   }
+
+  // Reconexión: lo construido sin red y si la base de datos está conectada.
+  private readonly pending: PendingEdits;
+  private connected = true;
+  private clearTimer = 0;
 
   private nick(): string {
     return this.deps.net.myName;
@@ -288,9 +297,59 @@ export class FamilySession implements FamilyApi {
     const me = ref(this.db, `family/members/${this.uid}`);
     // Tras cortes de conexión se vuelve a apuntar (onDisconnect se gasta al desconectar).
     this.subs.push(onValue(ref(this.db, '.info/connected'), (snap) => {
+      this.onConnected(snap.val() === true);
       if (snap.val() !== true || !this.engaged) return;
       void onDisconnect(me).remove().then(() => set(me, { nick: this.nick(), t: serverTimestamp() })).catch(() => {});
     }));
+  }
+
+  // Sin red se apunta lo que se construye. Si vuelve sin que se corte la partida, ya llegó todo y se olvida.
+  private onConnected(on: boolean): void {
+    const was = this.connected;
+    this.connected = on;
+    window.clearTimeout(this.clearTimer);
+    if (!this.engaged) return;
+    if (!on) {
+      this.pending.start();
+      return;
+    }
+    if (!was) {
+      this.clearTimer = window.setTimeout(() => {
+        if (!this.rejoining && !this.leaving && this.connected && (this.deps.net.isHost || this.deps.net.isGuest)) this.pending.clear();
+      }, 8000);
+    }
+  }
+
+  // Espera a que vuelva la conexión con la base de datos (sin límite: el niño sigue jugando mientras).
+  private waitConnected(): Promise<void> {
+    if (this.connected && navigator.onLine !== false) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = window.setInterval(() => {
+        if (this.leaving || (this.connected && navigator.onLine !== false)) {
+          window.clearInterval(timer);
+          resolve();
+        }
+      }, 500);
+    });
+  }
+
+  // ¿Hay otro anfitrión que late en alguna sala? (al volver de un corte, otro puede haber tomado el relevo).
+  private async otherLiveHost(): Promise<boolean> {
+    try {
+      const hosts = await Promise.all(ROOMS.map((r) => get(ref(this.db, `rooms/${r}/host`)).then((s) => s.val() as HostNode)));
+      return hosts.some((v) => !!v?.uid && v.uid !== this.uid && typeof v.b === 'number' && Date.now() + this.serverOffset - v.b < STALE_MS);
+    } catch {
+      return false;
+    }
+  }
+
+  // El anfitrión vuelve de un corte y otro guarda ya el mundo: guarda lo suyo y vuelve como invitado.
+  private async backAsGuest(): Promise<void> {
+    if (this.leaving) return;
+    this.leaving = true;
+    this.pending.stash();
+    await Promise.race([this.savePersonal(), sleep(2500)]);
+    this.reloadWith(TEXT_HOST_BACK, 300);
   }
 
   private watchReset(): void {
@@ -481,7 +540,7 @@ export class FamilySession implements FamilyApi {
         if (Date.now() + this.serverOffset - v.b >= STALE_MS) return;
         this.frozen = true;
         this.deps.net.close();
-        this.reloadWith('🏡 Otro móvil guarda ahora el mundo de la familia', 400);
+        void this.backAsGuest();
       }));
     }
   }
@@ -511,6 +570,9 @@ export class FamilySession implements FamilyApi {
     } else {
       this.deps.spawn();
     }
+    // Lo construido sin red antes de recargar (el anfitrión que se cortó y vuelve como invitado).
+    const replayed = replayStash(this.deps.world);
+    if (replayed && notice === TEXT_HOST_BACK) notice = TEXT_BACK;
     this.deps.say(notice || (this.role === 'host' ? '🏡 Mundo de la familia' : '🏡 Estás en el mundo de la familia'));
     this.startTimers();
     if (this.role === 'host') void this.dailyBackup().catch((e) => console.warn('Copia del día', e));
@@ -606,7 +668,24 @@ export class FamilySession implements FamilyApi {
   // Se perdió la partida: el invitado busca al nuevo anfitrión, el anfitrión guarda y vuelve a entrar.
   private async onLost(role: 'host' | 'guest'): Promise<void> {
     if (!this.engaged || this.leaving || this.frozen) return;
+    // Sin red es este móvil el que se ha cortado, no el anfitrión.
+    const offline = !this.connected || navigator.onLine === false;
     if (role === 'host' || this.role === 'host') {
+      if (offline) {
+        // Sin red no se puede guardar: se espera a que vuelva (sin guardar entretanto encima de nadie).
+        this.frozen = true;
+        this.pending.start();
+        this.deps.say(TEXT_OFFLINE);
+        await this.waitConnected();
+        if (this.leaving) return;
+        this.frozen = false;
+      }
+      if (await this.otherLiveHost()) {
+        // Otro tomó el relevo mientras tanto: no se pisa su mundo en la nube y se vuelve como invitado.
+        this.frozen = true;
+        await this.backAsGuest();
+        return;
+      }
       this.leaving = true;
       await this.saveWorld(true);
       await this.savePersonal();
@@ -615,17 +694,21 @@ export class FamilySession implements FamilyApi {
     }
     if (this.rejoining) return;
     this.rejoining = true;
-    this.lostHost = this.hostUid;
+    if (!offline) this.lostHost = this.hostUid;
     this.role = 'connecting';
-    this.deps.say('🏡 El que guardaba el mundo se ha ido. Seguimos jugando…');
+    this.pending.start();
+    this.deps.say(offline ? TEXT_OFFLINE : '🏡 El que guardaba el mundo se ha ido. Seguimos jugando…');
     try {
+      await this.waitConnected();
       const role = await this.elect(true);
       if (role === 'guest') {
         // Cofres del nuevo anfitrión (llegan con el mundo).
         const meta = this.deps.net.hostMeta as { chests?: unknown } | null;
         if (meta?.chests) this.deps.game()?.crafting.chests.deserialize(meta.chests);
-        this.deps.say('🏡 ¡Seguimos en el mundo de la familia!');
       }
+      // Lo construido mientras tanto se manda ahora a los demás.
+      if (role) this.pending.replay(this.deps.world);
+      if (role === 'guest') this.deps.say(offline ? TEXT_BACK : '🏡 ¡Seguimos en el mundo de la familia!');
     } finally {
       this.rejoining = false;
     }

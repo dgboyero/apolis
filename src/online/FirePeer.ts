@@ -16,8 +16,33 @@ export const RTC_TIMEOUT_MS = 8000;
 export const BEAT_MS = 1500;
 export const STALE_MS = 4000;
 const RELAY_INTERVAL_MS = 100;
-// Mensajes que se pueden quitar del lote si llega otro más nuevo del mismo tipo.
-const LATEST_ONLY = new Set(['pos', 'mobs', 'time']);
+// Lotes solo con mensajes que se pueden perder (posiciones, monstruos, mascotas): como mucho 4 por segundo.
+const RELAY_SLOW_MS = 250;
+// Un mensaje de estado igual al último enviado no se repite por el relé hasta pasado este tiempo.
+const RELAY_SAME_MS = 2000;
+// Mensajes que se pueden quitar del lote si llega otro más nuevo con la misma clave (tipo y de quién o de qué).
+const LATEST_ONLY = new Set(['pos', 'mobs', 'time', 'fun']);
+
+// Clave de un mensaje de estado: el nuevo sustituye al viejo con la misma clave. null si es un evento.
+function stateKey(data: unknown): string | null {
+  const m = data as { t?: unknown; id?: unknown; gb?: unknown; g?: unknown; p?: unknown } | null;
+  if (!m || typeof m.t !== 'string' || !LATEST_ONLY.has(m.t)) return null;
+  if (m.t === 'fun') {
+    if (m.gb === 's') return `fun:gb:${String(m.g)}`;
+    if (m.p !== undefined && m.gb === undefined) return `fun:p:${String(m.id ?? '')}`;
+    return null;
+  }
+  return `${m.t}:${String(m.id ?? '')}`;
+}
+
+const r2 = (n: unknown) => (typeof n === 'number' ? Math.round(n * 100) / 100 : n);
+// Por el relé las posiciones van con dos decimales: basta para dibujar y quieto da siempre el mismo texto.
+function compact(data: unknown): unknown {
+  const m = data as Record<string, unknown> | null;
+  if (!m || m.t !== 'pos') return data;
+  return { ...m, x: r2(m.x), y: r2(m.y), z: r2(m.z), yaw: typeof m.yaw === 'number' ? Math.round(m.yaw * 1000) / 1000 : m.yaw,
+    d: Array.isArray(m.d) ? m.d.map(r2) : m.d };
+}
 
 export interface FirePeerOptions {
   db: Database;
@@ -80,6 +105,13 @@ export function decodeMessage(text: string): unknown {
   });
 }
 
+// Cuenta de lo que pasa por el relé (bytes de texto enviados y recibidos por tipo de mensaje y lotes).
+// Sirve para vigilar el cupo gratuito de Realtime Database. En pruebas (?prueba) se ve en window.__relayStats.
+export const relayStats = { out: 0, in: 0, batchesOut: 0, batchesIn: 0, skipped: 0, byType: {} as Record<string, number> };
+if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('prueba')) {
+  Object.assign(window, { __relayStats: relayStats });
+}
+
 const codeOf = (peerId: string) => peerId.replace(/^apolis-/, '');
 const newNonce = () => Math.random().toString(36).slice(2, 10);
 
@@ -98,7 +130,9 @@ export class FireConn extends Emitter implements ConnLike {
   private channel: RTCDataChannel | null = null;
   private subs: Unsubscribe[] = [];
   private seenCandidates = new Set<string>();
-  private outbox: string[] = [];
+  private outbox: Array<{ k: string | null; s: string }> = [];
+  private lastFlush = 0;
+  private readonly lastSent = new Map<string, { s: string; t: number }>();
   private outBytes = 0;
   private relayTimer = 0;
   private rtcTimer = 0;
@@ -134,6 +168,7 @@ export class FireConn extends Emitter implements ConnLike {
       // Primero el nodo limpio y después los candidatos: las escrituras llegan en orden.
       await set(this.mySig, { n: this.nonce, t: serverTimestamp() });
       if (o.forceRelay) {
+        await this.clearInbox();
         await update(this.mySig, { relay: this.nonce });
         this.startRelay();
       } else {
@@ -144,7 +179,7 @@ export class FireConn extends Emitter implements ConnLike {
         await update(this.mySig, { offer: offer.sdp });
         this.rtcTimer = window.setTimeout(() => {
           if (this.open || this.closed) return;
-          void update(this.mySig, { relay: this.nonce }).catch(() => {});
+          void this.clearInbox().then(() => update(this.mySig, { relay: this.nonce })).catch(() => {});
           this.startRelay();
         }, o.rtcTimeoutMs ?? RTC_TIMEOUT_MS);
       }
@@ -153,6 +188,13 @@ export class FireConn extends Emitter implements ConnLike {
     this.subs.push(onValue(this.theirSig, (snap) => {
       void this.onSignal(snap.val() as Signal | null).catch(() => {});
     }));
+  }
+
+  // Invitado, antes de pedir el relé: fuera los lotes viejos de otra conexión (tras un corte se amontonan
+  // y bajarlos gastaría cupo para nada).
+  private async clearInbox(): Promise<void> {
+    const room = this.owner.roomRef(codeOf(this.peer));
+    await remove(child(room, `relay/${this.owner.uid}/${this.remoteUid}`)).catch(() => {});
   }
 
   private async onSignal(sig: Signal | null): Promise<void> {
@@ -262,7 +304,10 @@ export class FireConn extends Emitter implements ConnLike {
       seen.add(snap.key);
       const batch = snap.val() as { n?: string; d?: string[] } | null;
       void remove(snap.ref).catch(() => {});
-      if (!batch || batch.n !== this.nonce || !Array.isArray(batch.d) || this.closed) return;
+      if (!batch || !Array.isArray(batch.d)) return;
+      relayStats.batchesIn++;
+      for (const text of batch.d) if (typeof text === 'string') relayStats.in += text.length + 3;
+      if (batch.n !== this.nonce || this.closed) return;
       for (const text of batch.d) if (typeof text === 'string') this.receive(text);
     }));
     this.relayTimer = window.setInterval(() => this.flush(), RELAY_INTERVAL_MS);
@@ -271,9 +316,19 @@ export class FireConn extends Emitter implements ConnLike {
 
   private flush(): void {
     if (!this.outbox.length || this.closed) return;
-    const batch = this.outbox;
+    // Con solo mensajes de estado se espera un poco más: menos lotes y menos bytes de cabecera.
+    const now = performance.now();
+    if (now - this.lastFlush < RELAY_SLOW_MS && this.outbox.every((m) => m.k !== null)) return;
+    this.lastFlush = now;
+    const batch = this.outbox.map((m) => m.s);
     this.outbox = [];
     const bytes = this.outBytes;
+    relayStats.batchesOut++;
+    for (const m of batch) {
+      relayStats.out += m.length + 3;
+      const t = /^\{"t":"([a-z]+)"/.exec(m)?.[1] ?? '?';
+      relayStats.byType[t] = (relayStats.byType[t] ?? 0) + m.length + 3;
+    }
     const room = this.owner.roomRef(codeOf(this.initiator ? this.peer : this.owner.id));
     void push(child(room, `relay/${this.remoteUid}/${this.owner.uid}`), { n: this.nonce, d: batch })
       .then(() => { this.outBytes = Math.max(0, this.outBytes - bytes); })
@@ -282,19 +337,29 @@ export class FireConn extends Emitter implements ConnLike {
 
   send(data: unknown): void {
     if (!this.open || this.closed) return;
-    const text = encodeMessage(data);
     if (!this.relay) {
-      if (this.channel?.readyState === 'open') this.channel.send(text);
+      if (this.channel?.readyState === 'open') this.channel.send(encodeMessage(data));
       return;
     }
-    // En el lote solo queda la última posición de cada jugador (y lo mismo con monstruos y hora).
-    const t = (data as { t?: unknown; id?: unknown } | null)?.t;
-    if (typeof t === 'string' && LATEST_ONLY.has(t)) {
-      const id = (data as { id?: unknown }).id;
-      const prefix = `{"t":"${t}"`;
-      this.outbox = this.outbox.filter((m) => !(m.startsWith(prefix) && (id === undefined || m.includes(`"id":${JSON.stringify(id)}`))));
+    const k = stateKey(data);
+    const text = encodeMessage(k ? compact(data) : data);
+    if (k) {
+      // Estado repetido (jugador quieto, monstruos dormidos): no se manda otra vez hasta RELAY_SAME_MS.
+      const now = performance.now();
+      const last = this.lastSent.get(k);
+      if (last && last.s === text && now - last.t < RELAY_SAME_MS) {
+        relayStats.skipped++;
+        return;
+      }
+      this.lastSent.set(k, { s: text, t: now });
+      // En el lote solo queda el último de cada clave.
+      const i = this.outbox.findIndex((m) => m.k === k);
+      if (i >= 0) {
+        this.outBytes -= this.outbox[i]!.s.length;
+        this.outbox.splice(i, 1);
+      }
     }
-    this.outbox.push(text);
+    this.outbox.push({ k, s: text });
     this.outBytes += text.length;
   }
 
@@ -330,6 +395,8 @@ export class FirePeer extends Emitter implements PeerLike {
   private subs: Unsubscribe[] = [];
   private conns = new Map<string, FireConn>();
   private beat = 0;
+  // La sala la tomó otro mientras este móvil estaba sin red.
+  private lost = false;
 
   constructor(readonly options: FirePeerOptions, hostId: string | null) {
     super();
@@ -350,33 +417,31 @@ export class FirePeer extends Emitter implements PeerLike {
   // Reserva la sala: si ya es de otro, el código está ocupado.
   private async openHost(code: string): Promise<void> {
     const room = this.roomRef(code);
+    let previous: string | undefined;
     try {
       const now = (await get(child(room, 'host'))).val() as { uid?: string } | null;
       if (now?.uid && now.uid !== this.uid) {
         this.fail('unavailable-id');
         return;
       }
+      previous = now?.uid;
     } catch (error) {
       this.fail(isPermission(error) ? 'private' : 'network');
       return;
     }
-    try {
-      const res = await runTransaction(child(room, 'host'), (current: { uid?: string } | null) => {
-        if (current && current.uid !== this.uid) return undefined;
-        return { uid: this.uid, nick: this.options.nick, t: Date.now() };
-      });
-      if (!res.committed) {
-        this.fail('unavailable-id');
-        return;
-      }
-    } catch (error) {
-      console.warn('Reservar sala', error);
+    if (!await this.claim(room)) {
       this.fail('unavailable-id');
       return;
     }
     if (this.destroyed) return;
-    // Al salir sin avisar se borra la sala entera.
-    await onDisconnect(room).remove().catch(() => {});
+    // Sala nueva: fuera lo que dejó un anfitrión anterior que se cortó (señales y lotes del relé sin leer).
+    if (previous !== this.uid) {
+      await Promise.all([remove(child(room, 'sig')), remove(child(room, 'relay'))]).catch(() => {});
+    }
+    // Al irse sin avisar solo se borra el anfitrión: si es un corte de unos segundos, al volver se reserva otra vez
+    // la sala y los invitados siguen conectados (sus señales no se pierden).
+    await onDisconnect(child(room, 'host')).remove().catch(() => {});
+    this.watchReconnect(room);
     const beat = () => void set(child(room, 'host/b'), serverTimestamp()).catch(() => {});
     beat();
     this.beat = window.setInterval(beat, BEAT_MS);
@@ -396,6 +461,44 @@ export class FirePeer extends Emitter implements PeerLike {
     this.emit('open', this.id);
   }
 
+  // Reserva (o vuelve a reservar) la sala si está libre o es suya. Un nodo sin uid (latido suelto) cuenta como libre.
+  private async claim(room: DatabaseReference): Promise<boolean> {
+    try {
+      const res = await runTransaction(child(room, 'host'), (current: { uid?: string; b?: unknown } | null) => {
+        if (current?.uid && current.uid !== this.uid) return undefined;
+        return { uid: this.uid, nick: this.options.nick, t: Date.now(), ...(current?.b !== undefined ? { b: current.b } : {}) };
+      });
+      return res.committed;
+    } catch (error) {
+      console.warn('Reservar sala', error);
+      return false;
+    }
+  }
+
+  // Anfitrión: tras un corte de red el servidor borró el anfitrión de la sala. Al volver se reserva otra vez.
+  // Si otro móvil la tomó mientras tanto, la partida de este móvil termina (la familia lo vuelve a unir como invitado).
+  private watchReconnect(room: DatabaseReference): void {
+    let wasOff = false;
+    this.subs.push(onValue(ref(this.options.db, '.info/connected'), (snap) => {
+      if (snap.val() !== true) {
+        wasOff = true;
+        return;
+      }
+      if (!wasOff || this.destroyed) return;
+      wasOff = false;
+      void this.claim(room).then(async (ok) => {
+        if (this.destroyed) return;
+        if (!ok) {
+          this.lost = true;
+          this.destroy();
+          return;
+        }
+        await onDisconnect(child(room, 'host')).remove().catch(() => {});
+        void set(child(room, 'host/b'), serverTimestamp()).catch(() => {});
+      });
+    }));
+  }
+
   connect(hostId: string): ConnLike | undefined {
     const code = codeOf(hostId);
     const room = this.roomRef(code);
@@ -413,21 +516,30 @@ export class FirePeer extends Emitter implements PeerLike {
       this.conns.set(host.uid, conn);
       proxy.bind(conn);
       void conn.start().catch(() => this.fail('network'));
-      // Si el anfitrión cierra la sala o deja de latir, la conexión se corta.
+      // Si el anfitrión cambia o deja de latir, la conexión se corta. Si desaparece (corte de red del anfitrión)
+      // se le dan unos segundos para volver: al reconectar reserva otra vez la sala y todo sigue.
       let lastBeat: unknown;
       let seen = Date.now();
       let beating = false;
       const unsub = onValue(child(room, 'host'), (s) => {
-        if (!s.exists()) { conn?.close(); return; }
-        const b = (s.val() as { b?: unknown }).b;
+        const v = s.val() as { uid?: string; b?: unknown } | null;
+        if (v?.uid && v.uid !== host.uid) { conn?.close(); return; }
+        if (!v?.uid) { beating = true; return; }
+        const b = v.b;
         if (b !== lastBeat) {
           lastBeat = b;
           seen = Date.now();
           beating ||= b !== undefined;
         }
       });
+      // Si este móvil estuvo parado (pestaña en segundo plano o generando zonas al teletransportarse), el latido
+      // que ya llegó aún no se ha leído: se da un margen en vez de cortar (antes cortaba partidas sanas).
+      let tick = Date.now();
       const watch = window.setInterval(() => {
-        if (beating && Date.now() - seen > STALE_MS) conn?.close();
+        const now = Date.now();
+        if (now - tick > 1500) seen = Math.max(seen, now - STALE_MS / 2);
+        tick = now;
+        if (beating && now - seen > STALE_MS) conn?.close();
       }, 500);
       this.subs.push(unsub, () => window.clearInterval(watch));
     }).catch((error) => this.fail(isPermission(error) ? 'private' : 'network'));
@@ -449,10 +561,14 @@ export class FirePeer extends Emitter implements PeerLike {
     this.subs.forEach((u) => u());
     this.subs = [];
     for (const conn of [...this.conns.values()]) conn.close();
-    if (this.id !== this.uid) {
+    if (this.id !== this.uid && !this.lost) {
+      // Solo se borra la sala si sigue siendo suya (tras un corte puede ser ya de otro anfitrión).
       const room = this.roomRef(codeOf(this.id));
-      void remove(room).catch(() => {});
-      void onDisconnect(room).cancel().catch(() => {});
+      void onDisconnect(child(room, 'host')).cancel().catch(() => {});
+      void get(child(room, 'host')).then((s) => {
+        if ((s.val() as { uid?: string } | null)?.uid === this.uid) return remove(room);
+        return undefined;
+      }).catch(() => {});
     }
     this.emit('close');
   }

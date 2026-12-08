@@ -320,10 +320,16 @@ export class Museum {
     g.font = 'bold 26px system-ui';
     g.textAlign = 'center';
     g.fillText(`📒 ${n} pegatinas`, 256, 40);
-    const have = Object.keys(profile.stickers);
-    g.font = '30px system-ui, "Segoe UI Emoji", "Noto Color Emoji"';
-    const emo = have.slice(0, 36).map(() => '⭐');
-    emo.forEach((e, i) => g.fillText(e, 40 + (i % 12) * 39, 90 + Math.floor(i / 12) * 44));
+    // Cada pegatina con su dibujo del álbum (antes salían estrellas). Caben 36: 3 filas de 12.
+    g.font = '30px "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", system-ui';
+    g.textBaseline = 'middle';
+    const have = this.deps.fun.album.owned();
+    have.slice(0, 36).forEach((s, i) => g.fillText(s.emoji, 40 + (i % 12) * 39, 84 + Math.floor(i / 12) * 44));
+    if (have.length > 36) {
+      g.font = 'bold 20px system-ui';
+      g.fillText(`y ${have.length - 36} más en 🎉 Álbum`, 256, 205);
+    }
+    g.textBaseline = 'alphabetic';
     sp.tex.needsUpdate = true;
   }
 

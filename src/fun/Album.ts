@@ -74,6 +74,13 @@ export class Album {
     return STICKERS.filter((s) => profile.stickers[s.id]).length;
   }
 
+  // Pegatinas conseguidas, de la más antigua a la más nueva (panel del museo).
+  owned(): Array<{ id: string; emoji: string; name: string }> {
+    return STICKERS.filter((s) => profile.stickers[s.id])
+      .sort((a, b) => (profile.stickers[a.id] ?? 0) - (profile.stickers[b.id] ?? 0))
+      .map(({ id, emoji, name }) => ({ id, emoji, name }));
+  }
+
   private onEvent(name: string): void {
     let changed = false;
     const matching = STICKERS.filter((s) => (s.event.endsWith(':') ? name.startsWith(s.event) : name === s.event || name.startsWith(`${s.event}:`)));
