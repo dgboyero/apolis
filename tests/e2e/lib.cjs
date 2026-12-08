@@ -30,7 +30,7 @@ async function startServer(port) {
   // Si vite se cierra solo (puerto ocupado por otro worktree) se falla: si no, se probaría el juego de otro.
   let exited = false;
   proc.on('exit', () => (exited = true));
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 240; i++) { // hasta 60 s: con el PC cargado vite tarda
     if (exited) throw new Error(`vite preview no ha podido abrir el puerto ${port}`);
     try {
       const r = await fetch(`http://127.0.0.1:${port}/`);
