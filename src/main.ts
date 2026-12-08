@@ -925,14 +925,11 @@ let nextRetention = 0;
 const lastPos = new THREE.Vector3();
 const flyVel = new THREE.Vector3();
 // Arranque (v0.9.2): con la pantalla de inicio delante no se dibuja nada (no se ve) y el mundo se prepara
-// poco a poco solo cuando ya se sabe cuál es (guardado leído) y la pantalla ya responde.
-let warmAt = -1;
+// cuando ya se sabe cuál es (guardado leído), así al pulsar Jugar ya está casi listo.
 function startFrame(): void {
-  const now = performance.now();
-  if (warmAt < 0) warmAt = now + 1500;
-  if (loadedSave === undefined || now < warmAt) return;
-  world.prefetch([player.pos], worldMesh.viewRadius, 1);
-  worldMesh.update(player.pos, 2);
+  if (loadedSave === undefined) return;
+  world.prefetch([player.pos], worldMesh.viewRadius, 2);
+  worldMesh.update(player.pos, 4);
 }
 function frame(): void {
   if (inChapter) {
