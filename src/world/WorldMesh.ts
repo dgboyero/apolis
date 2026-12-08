@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { getBlockAtlas, makeWaterTexture, tileFor, tileUV, Tile } from '../render/BlockTextures';
+import { getBlockAtlas, makeWaterTexture, tileFor, tileUV, tintFor, Tile } from '../render/BlockTextures';
 import { Block, BLOCKS, isCropBlock } from './blocks';
-import { copyChunk, meshChunk, PADDED_SIZE, type ChunkResult, type MeshArrays, type MeshTables } from './ChunkMesher';
+import { copyChunk, meshChunk, PADDED_SIZE, TINT_BIOMES, type ChunkResult, type MeshArrays, type MeshTables } from './ChunkMesher';
 import { CHUNK, inDimBounds } from './gen/ChunkGen';
 import type { MeshReply, MeshRequest } from './MeshWorker';
 import type { World } from './World';
@@ -39,6 +39,9 @@ export class WorldMesh {
   });
   private readonly tables = buildTables();
   private readonly scratch = new Uint8Array(PADDED_SIZE);
+  // Bioma de cada columna por trozo (no cambia con la partida, solo con la semilla).
+  private readonly biomeCache = new Map<number, Uint8Array>();
+  private biomeSeed = NaN;
   private readonly meshes = new Map<number, THREE.Mesh[]>();
   private visible = new Map<number, VisibleChunk>();
   private dirty = new Set<number>();
@@ -181,6 +184,26 @@ export class WorldMesh {
     this.removeMeshes(key);
   }
 
+  // Muestra el bioma cada 4 bloques (16 muestras baratas por trozo) y lo reparte por columnas.
+  private biomesOf(key: number, cx: number, cz: number): Uint8Array {
+    if (this.world.seed !== this.biomeSeed) {
+      this.biomeSeed = this.world.seed;
+      this.biomeCache.clear();
+    }
+    let out = this.biomeCache.get(key);
+    if (out) return out;
+    out = new Uint8Array(CHUNK * CHUNK);
+    for (let bz = 0; bz < CHUNK; bz += 4) {
+      for (let bx = 0; bx < CHUNK; bx += 4) {
+        const biome = this.world.sample(cx * CHUNK + bx + 2, cz * CHUNK + bz + 2).biome;
+        for (let z = bz; z < bz + 4; z++) out.fill(biome, z * CHUNK + bx, z * CHUNK + bx + 4);
+      }
+    }
+    if (this.biomeCache.size > 4000) this.biomeCache.clear();
+    this.biomeCache.set(key, out);
+    return out;
+  }
+
   private buildNow(key: number): void {
     this.dirty.delete(key);
     this.urgent.delete(key);
@@ -188,7 +211,7 @@ export class WorldMesh {
     if (!entry || !this.world.getLoadedChunk(entry.cx, entry.cz)) return;
     const { cx, cz } = entry;
     const start = performance.now();
-    const res = meshChunk(copyChunk(this.world, cx, cz, this.scratch), cx, cz, this.tables);
+    const res = meshChunk(copyChunk(this.world, cx, cz, this.scratch), cx, cz, this.tables, this.biomesOf(key, cx, cz));
     this.recordTime(performance.now() - start);
     this.apply(key, res);
   }
@@ -206,7 +229,7 @@ export class WorldMesh {
       const vox = copyChunk(this.world, cx, cz);
       if (this.flying.size === 0) this.lastReply = performance.now();
       this.flying.set(key, version);
-      const request: MeshRequest = { type: 'mesh', key, cx, cz, version, vox };
+      const request: MeshRequest = { type: 'mesh', key, cx, cz, version, vox, biomes: this.biomesOf(key, cx, cz) };
       try {
         worker.postMessage(request, [vox.buffer as ArrayBuffer]);
       } catch {
@@ -314,5 +337,14 @@ function buildTables(): MeshTables {
       tile.set(tileUV(t), (b * 3 + kind) * 4);
     }
   }
-  return { opaque, skip, color, tile, hasTile };
+  const tintKind = new Uint8Array(256), tint = new Float32Array(TINT_BIOMES * 2 * 3);
+  tintKind[Block.Grass] = 1;
+  for (const leaf of [Block.Leaves, Block.JungleLeaves, Block.PineLeaves]) tintKind[leaf] = 2;
+  for (let biome = 0; biome < TINT_BIOMES; biome++) {
+    for (const [kind, block] of [[1, Block.Grass], [2, Block.Leaves]] as const) {
+      c.set(tintFor(block, biome));
+      tint.set([c.r, c.g, c.b], (biome * 2 + kind - 1) * 3);
+    }
+  }
+  return { opaque, skip, color, tile, hasTile, tintKind, tint };
 }

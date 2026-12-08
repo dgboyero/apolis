@@ -14,7 +14,12 @@ export interface MeshTables {
   color: Float32Array;
   tile: Float32Array;
   hasTile: Uint8Array;
+  // Tinte por bioma (v0.9.1): tintKind 1 hierba (solo la cara de arriba), 2 hojas. tint[(bioma * 2 + tipo - 1) * 3].
+  tintKind: Uint8Array;
+  tint: Float32Array;
 }
+
+export const TINT_BIOMES = 32;
 
 export interface MeshArrays {
   pos: Float32Array;
@@ -143,9 +148,9 @@ const waterBuffer = new Buffer();
 const brightness = new Float32Array(4);
 
 // Las posiciones son locales y las UV del agua usan coordenadas de mundo.
-export function meshChunk(vox: Uint8Array, cx: number, cz: number, tables: MeshTables): ChunkResult {
+export function meshChunk(vox: Uint8Array, cx: number, cz: number, tables: MeshTables, biomes?: Uint8Array): ChunkResult {
   const x0 = cx * CHUNK, z0 = cz * CHUNK;
-  const { opaque, skip, color, tile, hasTile } = tables;
+  const { opaque, skip, color, tile, hasTile, tintKind, tint } = tables;
   solidBuffer.reset();
   waterBuffer.reset();
 
@@ -169,6 +174,13 @@ export function meshChunk(vox: Uint8Array, cx: number, cz: number, tables: MeshT
           out.reserveQuad();
           const start = out.verts;
           const shade = face.shade * variation;
+          // Tinte del bioma: hierba arriba y hojas en todas las caras.
+          const tk = biomes && tintKind ? tintKind[block] : 0;
+          let tr = 1, tg = 1, tb = 1;
+          if (tk && (tk === 2 || kind === 0)) {
+            const t = ((biomes![x + z * CHUNK] % TINT_BIOMES) * 2 + tk - 1) * 3;
+            tr = tint[t]; tg = tint[t + 1]; tb = tint[t + 2];
+          }
           const tileId = block * 3 + kind;
           const atlas = hasTile[tileId] === 1;
           const ti = tileId * 4;
@@ -204,9 +216,9 @@ export function meshChunk(vox: Uint8Array, cx: number, cz: number, tables: MeshT
             }
 
             const ci = block * 3;
-            col.a[col.n++] = water || atlas ? k : color[ci] * k;
-            col.a[col.n++] = water || atlas ? k : color[ci + 1] * k;
-            col.a[col.n++] = water || atlas ? k : color[ci + 2] * k;
+            col.a[col.n++] = (water || atlas ? k : color[ci] * k) * tr;
+            col.a[col.n++] = (water || atlas ? k : color[ci + 1] * k) * tg;
+            col.a[col.n++] = (water || atlas ? k : color[ci + 2] * k) * tb;
           }
 
           const ix = out.idx;

@@ -6,6 +6,7 @@ import {
   get, onDisconnect, onValue, ref, remove, serverTimestamp, set, type Database, type Unsubscribe,
 } from 'firebase/database';
 import { decodeSave, encodeSave, type Online } from '../online/Online';
+import { STALE_MS } from '../online/FirePeer';
 import type { SaveData } from '../save/SaveGame';
 import { World } from '../world/World';
 import { gensFor } from '../world/gen/WorldGens';
@@ -18,7 +19,13 @@ import type { BackupInfo, FamiliaDeps, FamilyApi, FamilyRole, Prefs, StartUi } f
 // Sala fija FAMI en Realtime Database: el primero que entra es el anfitrión, carga el mundo y lo guarda.
 
 const FAMILY = 'familia';
-const ROOM = 'FAMI';
+// Dos salas fijas: si el anfitrión se corta de golpe, su sala sigue ocupada hasta que el servidor lo note
+// (puede tardar minutos) y el relevo abre la otra. Vale la que tiene un anfitrión que late (FirePeer, host/b).
+const ROOMS = ['FAMI', 'FAMB'];
+const HANDOVER_FLAG = 'apolis.familia.handover';
+// Ranura local con la memoria del que hace el relevo (solo unos segundos, entre guardar y recargar).
+const RELAY_SLOT = 'familia-relevo';
+type HostNode = { uid?: string; b?: number } | null;
 const PART_BYTES = 900 * 1000;
 const MAX_BACKUPS = 10;
 const SAVE_MS = 2 * 60 * 1000;
@@ -195,6 +202,8 @@ export class FamilySession implements FamilyApi {
   private epoch = 0;
   private hostUid: string | null = null;
   private lostHost: string | null = null;
+  private room = ROOMS[0];
+  private serverOffset = 0;
   private frozen = false;
   private leaving = false;
   private lastWorldHash = -1;
@@ -237,11 +246,16 @@ export class FamilySession implements FamilyApi {
     this.role = 'connecting';
     this.deps.net.trustColors = true;
     this.ui.busy('🏡 Entrando en el mundo de la familia…');
-    await this.pullPrefs().catch(() => {});
+    let handover = false;
+    try { handover = sessionStorage.getItem(HANDOVER_FLAG) === '1'; sessionStorage.removeItem(HANDOVER_FLAG); } catch { /* nada */ }
+    // En un relevo no se espera a los ajustes de la nube.
+    if (handover) void this.pullPrefs().catch(() => {});
+    else await this.pullPrefs().catch(() => {});
     this.registerMember();
     this.watchReset();
-    // Si dos entran a la vez, se dan un momento para verse (gana el uid menor).
-    await sleep(1500);
+    this.subs.push(onValue(ref(this.db, '.info/serverTimeOffset'), (snap) => { this.serverOffset = Number(snap.val()) || 0; }));
+    // Si dos entran a la vez, se dan un momento para verse (gana el uid menor). En un relevo no hace falta.
+    if (!handover) await sleep(1500);
     const role = await this.elect(false);
     if (!role) {
       this.engaged = false;
@@ -303,53 +317,69 @@ export class FamilySession implements FamilyApi {
     window.setTimeout(() => location.reload(), ms);
   }
 
-  // Elige anfitrión: si hay uno, se une. Si no, el de uid menor carga el mundo y abre la sala.
+  // Sala con anfitrión vivo: existe, no es el que se acaba de ir y late (o es de antes del latido y está presente).
+  private liveHost(node: HostNode, members: Record<string, unknown>): boolean {
+    if (!node?.uid || node.uid === this.uid) return false;
+    if (typeof node.b === 'number') return Date.now() + this.serverOffset - node.b < STALE_MS;
+    return node.uid !== this.lostHost && !!members[node.uid];
+  }
+
+  // Elige anfitrión: si hay uno vivo, se une. Si no, el de uid menor carga el mundo y abre una sala libre.
   // playing: ya está jugando (perdió al anfitrión). Si le toca ser anfitrión, guarda y recarga.
   private async elect(playing: boolean): Promise<'host' | 'guest' | null> {
     const start = Date.now();
-    let waited = 0;
+    // Candidatos que no aparecen como anfitrión a tiempo: se saltan (desempate por uid sin esperas largas).
+    const skipped = new Set<string>();
     for (;;) {
       if (this.leaving) return null;
       if (!playing && Date.now() - start > ENTER_TIMEOUT_MS) return null;
-      let host: { uid?: string } | null = null;
+      let hosts: HostNode[] = [];
       let members: Record<string, unknown> = {};
       let handover: { uid?: string; t?: number } | null = null;
       try {
-        [host, members, handover] = await Promise.all([
-          get(ref(this.db, `rooms/${ROOM}/host`)).then((s) => s.val() as { uid?: string } | null),
+        [hosts, members, handover] = await Promise.all([
+          Promise.all(ROOMS.map((r) => get(ref(this.db, `rooms/${r}/host`)).then((s) => s.val() as HostNode))),
           get(ref(this.db, 'family/members')).then((s) => (s.val() ?? {}) as Record<string, unknown>),
           get(ref(this.db, 'family/handover')).then((s) => s.val() as { uid?: string; t?: number } | null),
         ]);
       } catch {
-        await sleep(3000);
+        await sleep(2000);
         continue;
       }
-      if (host?.uid && host.uid !== this.uid) {
-        // Sala vieja de un anfitrión que ya se fue: se espera a que la base de datos la borre.
-        if (host.uid === this.lostHost && !members[host.uid]) {
-          await sleep(2000);
-          continue;
-        }
+      const live = hosts.findIndex((h) => this.liveHost(h, members));
+      if (live >= 0) {
+        const host = hosts[live]!;
         if (!playing) this.ui.busy('🏡 Uniéndome al mundo de la familia…');
         try {
-          await this.deps.net.joinRoom(ROOM, this.nick(), this.factory);
+          await this.deps.net.joinRoom(ROOMS[live], this.nick(), this.factory);
         } catch (error) {
           console.warn('Familia: unirse', error);
-          await sleep(2500);
+          await sleep(1500);
           continue;
         }
         this.role = 'guest';
-        this.hostUid = host.uid;
+        this.room = ROOMS[live];
+        this.hostUid = host.uid!;
         const meta = await this.cloud.meta().catch(() => null);
         this.epoch = meta?.epoch ?? 0;
         return 'guest';
       }
       const ho = handover?.uid && Date.now() - (handover.t ?? 0) < HANDOVER_MS ? handover.uid : null;
-      const ids = Object.keys(members).filter((u) => u !== this.lostHost).sort();
-      const mine = ho ? ho === this.uid : (ids.length === 0 || ids[0] === this.uid || waited >= 15000);
+      const dead = new Set(hosts.filter((h) => h?.uid && h.uid !== this.uid).map((h) => h!.uid!));
+      if (this.lostHost) dead.add(this.lostHost);
+      const ids = Object.keys(members).filter((u) => !dead.has(u) && !skipped.has(u)).sort();
+      const mine = ho ? ho === this.uid : (ids.length === 0 || ids[0] === this.uid);
       if (!mine) {
-        await this.waitHost(4000);
-        waited += 4000;
+        // El que hace el relevo está recargando: se le espera (el aviso caduca solo). A los demás, poco.
+        if (await this.waitHost(ho ? 3000 : 3500) || ho) continue;
+        // No ha abierto sala a tiempo: se pasa al siguiente.
+        if (ids[0]) skipped.add(ids[0]);
+        continue;
+      }
+      // Sala libre: sin anfitrión o la mía de antes.
+      const free = hosts.findIndex((h) => !h?.uid || h.uid === this.uid);
+      if (free < 0) {
+        await this.waitHost(2000);
         continue;
       }
       if (playing) {
@@ -360,13 +390,14 @@ export class FamilySession implements FamilyApi {
       this.ui.busy('🏡 Cargando el mundo de la familia…');
       try {
         await this.loadAsHost();
-        await this.deps.net.hostRoom(ROOM, this.nick(), this.factory);
+        await this.deps.net.hostRoom(ROOMS[free], this.nick(), this.factory);
       } catch (error) {
         console.warn('Familia: abrir sala', error);
-        await sleep(1500);
+        await sleep(1000);
         continue;
       }
       this.role = 'host';
+      this.room = ROOMS[free];
       this.hostUid = this.uid;
       if (ho === this.uid) void remove(ref(this.db, 'family/handover')).catch(() => {});
       this.watchMyRoom();
@@ -374,18 +405,25 @@ export class FamilySession implements FamilyApi {
     }
   }
 
-  private waitHost(ms: number): Promise<void> {
+  // Espera a que aparezca un anfitrión que late en alguna sala. Devuelve si apareció.
+  private waitHost(ms: number): Promise<boolean> {
     return new Promise((resolve) => {
       let done = false;
-      let unsub: Unsubscribe | null = null;
-      const finish = () => {
+      const unsubs: Unsubscribe[] = [];
+      const finish = (found: boolean) => {
         if (done) return;
         done = true;
-        unsub?.();
-        resolve();
+        unsubs.forEach((u) => u());
+        resolve(found);
       };
-      unsub = onValue(ref(this.db, `rooms/${ROOM}/host`), (s) => { if (s.exists()) window.setTimeout(finish, 300); }, finish);
-      window.setTimeout(finish, ms);
+      for (const r of ROOMS) {
+        unsubs.push(onValue(ref(this.db, `rooms/${r}/host`), (s) => {
+          const v = s.val() as HostNode;
+          if (v?.uid && v.uid !== this.uid && v.uid !== this.lostHost && typeof v.b === 'number'
+            && Date.now() + this.serverOffset - v.b < STALE_MS) window.setTimeout(() => finish(true), 200);
+        }, () => finish(false)));
+      }
+      window.setTimeout(() => finish(false), ms);
     });
   }
 
@@ -407,17 +445,40 @@ export class FamilySession implements FamilyApi {
     this.epoch = cur.meta.epoch;
     this.loadedBytes = cur.bytes;
     this.lastWorldHash = hash(cur.bytes);
+    // Relevo: lo que este móvil tenía en memoria (bloques, cofres, banderas y hora) va encima de lo de la nube.
+    const stash = await this.deps.saveGame.load(RELAY_SLOT).catch(() => null);
+    if (stash) {
+      void this.deps.saveGame.remove(RELAY_SLOT).catch(() => {});
+      const ex = stash.extras as { epoch?: number; t?: number };
+      if (stash.seed === save.seed && ex.epoch === this.epoch && Date.now() - (ex.t ?? 0) < 5 * 60 * 1000) {
+        save.world = stash.world;
+        for (const k of ['flags', 'time', 'chests'] as const) if (stash.extras[k] !== undefined) save.extras[k] = stash.extras[k];
+        this.lastWorldHash = -1;
+      }
+    }
     await this.deps.useSave(save);
   }
 
-  // El anfitrión vigila su sala: si desaparece o es de otro, deja de serlo.
+  // El anfitrión vigila su sala: si desaparece o es de otro, deja de serlo. Si hay otro anfitrión vivo en la
+  // otra sala (le dieron por perdido, por ejemplo con la app en segundo plano), recarga sin pisar su mundo.
   private watchMyRoom(): void {
     let first = true;
-    this.subs.push(onValue(ref(this.db, `rooms/${ROOM}/host`), (snap) => {
+    this.subs.push(onValue(ref(this.db, `rooms/${this.room}/host`), (snap) => {
       const v = snap.val() as { uid?: string } | null;
       if (first) { first = false; if (v?.uid === this.uid) return; }
       if (this.role === 'host' && v?.uid !== this.uid && !this.leaving) void this.onLost('host');
     }));
+    for (const r of ROOMS) {
+      if (r === this.room) continue;
+      this.subs.push(onValue(ref(this.db, `rooms/${r}/host`), (snap) => {
+        const v = snap.val() as HostNode;
+        if (this.role !== 'host' || this.leaving || !v?.uid || v.uid === this.uid || typeof v.b !== 'number') return;
+        if (Date.now() + this.serverOffset - v.b >= STALE_MS) return;
+        this.frozen = true;
+        this.deps.net.close();
+        this.reloadWith('🏡 Otro móvil guarda ahora el mundo de la familia', 400);
+      }));
+    }
   }
 
   // main avisa cuando la partida ya está montada.
@@ -570,17 +631,24 @@ export class FamilySession implements FamilyApi {
     if (this.leaving) return;
     this.leaving = true;
     await set(ref(this.db, 'family/handover'), { uid: this.uid, t: Date.now() }).catch(() => {});
-    const prev = this.role;
-    this.role = 'guest';
+    // Lo de la memoria se guarda en el móvil (rápido) y se sube a la nube ya como anfitrión tras recargar.
     try {
-      const s = await this.snapshot();
-      if (s) await this.cloud.writeWorld(await encodeSave(s), this.epoch, this.epoch, s.seed, this.nick());
+      const chests = this.deps.game()?.crafting.chests.serialize();
+      const extras: Record<string, unknown> = {
+        epoch: this.epoch, t: Date.now(), flags: this.deps.flags.serialize(), time: this.deps.dayNight.serialize(),
+      };
+      if (chests !== undefined) extras.chests = chests;
+      const { player } = this.deps;
+      await this.deps.saveGame.save(RELAY_SLOT, {
+        version: 1, seed: this.deps.world.seed, world: this.deps.world.exportDiff(),
+        player: { x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw, pitch: player.pitch }, extras,
+      });
     } catch (error) {
       console.warn('Familia: relevo', error);
     }
-    this.role = prev;
-    await this.savePersonal();
-    this.reloadWith('🏡 Ahora tu móvil guarda el mundo de la familia', 400);
+    await Promise.race([this.savePersonal(), sleep(1000)]);
+    try { sessionStorage.setItem(HANDOVER_FLAG, '1'); } catch { /* nada */ }
+    this.reloadWith('🏡 Ahora tu móvil guarda el mundo de la familia', 200);
   }
 
   // ---------- Copias, reinicio, recuperar y subir ----------

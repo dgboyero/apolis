@@ -1,6 +1,7 @@
 import { Block, BLOCKS } from '../world/blocks';
 import { HEIGHT, SIZE_X, SIZE_Z, WATER_LEVEL, type World } from '../world/World';
-import { CHUNK, chunkIndex } from '../world/gen/ChunkGen';
+import { CHUNK, Dim, chunkIndex } from '../world/gen/ChunkGen';
+import type { DimensionMap } from '../dims/DimensionMap';
 import type { Player } from '../player/Player';
 import type { GameContext } from '../game/GameContext';
 import type { RemotePlayers } from '../net/RemotePlayers';
@@ -94,6 +95,10 @@ export class MapView {
   private redrawTimer = 0;
   private discoverTimer = 0;
   private bigTimer = 0;
+
+  // v0.9.1: mapa del mundo entero (1024 x 1024) y de cada dimensión. El núcleo 0..255 se pinta encima con detalle.
+  dimMap: DimensionMap | null = null;
+  private zoomed = false;
 
   // Medidas para pruebas: coste del cálculo inicial y de update.
   readonly stats = { initMs: 0, rebuildMs: 0, updateMs: 0, updates: 0, columns: 0 };
@@ -191,6 +196,7 @@ export class MapView {
     };
     zoomRow.append(zoomBtn('−', 'Alejar', 1 / 1.6), zoomBtn('+', 'Acercar', 1.6));
     side.append(title, zoomRow, close);
+    this.sideTitle = title;
     // Pellizco con dos dedos para acercar o alejar.
     this.big.addEventListener('pointerdown', (e) => {
       this.pinch.set(e.pointerId, [e.clientX, e.clientY]);
@@ -220,6 +226,39 @@ export class MapView {
     addEventListener('resize', () => {
       if (this.isOpen) this.drawBig();
     });
+  }
+
+  private sideTitle: HTMLElement | null = null;
+
+  // Conecta el mapa de zonas y dimensiones (src/dims/DimensionMap.ts): título y lista de quién está en cada sitio.
+  attachDimensions(map: DimensionMap): void {
+    this.dimMap = map;
+    if (this.sideTitle) map.mount(this.sideTitle, this.sideTitle.parentElement!);
+  }
+
+  // Rectángulo del mundo donde está el jugador.
+  private area(): { x0: number; z0: number; x1: number; z1: number; main: boolean } {
+    const b = this.dimMap?.bounds;
+    if (!b) return { x0: 0, z0: 0, x1: SIZE_X, z1: SIZE_Z, main: true };
+    return { x0: b.x0, z0: b.z0, x1: b.x1, z1: b.z1, main: b.dim === Dim.Main };
+  }
+
+  // Pinta el terreno de [left, left + span) x [top, top + span) en el canvas de lado size.
+  private drawTerrain(c: CanvasRenderingContext2D, left: number, top: number, span: number, size: number): void {
+    const a = this.area();
+    if (this.dimMap) this.dimMap.draw(c, left, top, span, size);
+    else {
+      c.fillStyle = '#16324a';
+      c.fillRect(0, 0, size, size);
+    }
+    if (!a.main) return;
+    const k = size / span;
+    const sx = Math.max(0, left), sz = Math.max(0, top);
+    const ex = Math.min(SIZE_X, left + span), ez = Math.min(SIZE_Z, top + span);
+    if (ex > sx && ez > sz) {
+      c.imageSmoothingEnabled = false;
+      c.drawImage(this.terrainCanvas, sx, sz, ex - sx, ez - sz, (sx - left) * k, (sz - top) * k, (ex - sx) * k, (ez - sz) * k);
+    }
   }
 
   get isOpen(): boolean {
@@ -266,7 +305,9 @@ export class MapView {
   }
 
   private setZoom(z: number): void {
-    this.zoom = Math.max(1, Math.min(6, z));
+    // Con el mundo entero se puede alejar hasta verlo todo y acercar hasta unos 48 bloques.
+    const span = this.area().x1 - this.area().x0;
+    this.zoom = Math.max(1, Math.min(span / 48, z));
     if (this.isOpen) this.drawBig();
   }
 
@@ -283,6 +324,7 @@ export class MapView {
       this.applyMode();
     }
     if (this.rebuildRow >= 0) this.rebuildStep();
+    this.dimMap?.update(dt, playing && (this.mode !== 'closed' || this.isOpen));
     if (this.dirty) this.flush();
     if (playing) {
       if ((this.discoverTimer -= dt) <= 0) {
@@ -448,14 +490,7 @@ export class MapView {
     const top = pos.z - MINI_BLOCKS / 2;
     const k = w / MINI_BLOCKS;
     c.imageSmoothingEnabled = false;
-    c.fillStyle = '#16324a';
-    c.fillRect(0, 0, w, w);
-    // Parte del terreno que cae dentro del mundo.
-    const sx = Math.max(0, left), sz = Math.max(0, top);
-    const ex = Math.min(SIZE_X, left + MINI_BLOCKS), ez = Math.min(SIZE_Z, top + MINI_BLOCKS);
-    if (ex > sx && ez > sz) {
-      c.drawImage(this.terrainCanvas, sx, sz, ex - sx, ez - sz, (sx - left) * k, (sz - top) * k, (ex - sx) * k, (ez - sz) * k);
-    }
+    this.drawTerrain(c, left, top, MINI_BLOCKS, w);
     c.font = `${Math.round(13 * ratio)}px system-ui, sans-serif`;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
@@ -479,16 +514,21 @@ export class MapView {
     const ratio = this.fitCanvas(this.big, size);
     const c = this.bigCtx;
     const w = this.big.width;
-    // Con zoom se ve una parte del mundo centrada en el jugador.
-    const view = SIZE_X / this.zoom;
+    // Con zoom se ve una parte del mundo centrada en el jugador. Al abrirlo la primera vez, unos 256 bloques.
+    const a = this.area();
+    const span = a.x1 - a.x0;
+    if (!this.zoomed) {
+      this.zoomed = true;
+      this.zoom = Math.max(1, span / 256);
+    }
+    this.zoom = Math.max(1, Math.min(span / 48, this.zoom));
+    const view = span / this.zoom;
     const pos0 = this.deps.player.pos;
-    const left = Math.max(0, Math.min(SIZE_X - view, pos0.x - view / 2));
-    const top = Math.max(0, Math.min(SIZE_Z - view, pos0.z - view / 2));
+    const left = Math.max(a.x0, Math.min(a.x1 - view, pos0.x - view / 2));
+    const top = Math.max(a.z0, Math.min(a.z1 - view, pos0.z - view / 2));
     const k = w / view;
     c.imageSmoothingEnabled = false;
-    c.fillStyle = '#16324a';
-    c.fillRect(0, 0, w, w);
-    c.drawImage(this.terrainCanvas, left, top, view, view, 0, 0, w, w);
+    this.drawTerrain(c, left, top, view, w);
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     const iconSize = Math.round(Math.max(16, Math.min(24, size / 18)) * ratio);

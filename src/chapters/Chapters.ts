@@ -68,6 +68,10 @@ function buildMedals(): string {
 // Posición guardada de los portales: [x, y, z] de cada uno.
 export type PortalsSave = Array<[number, number, number]>;
 
+const CHAPTER_ART: Record<string, string> = {
+  mines: 'cap-minas', platform: 'cap-saltos', rpg: 'cap-aventura', race: 'cap-carrera', treasure: 'cap-tesoro', build: 'cap-retos',
+};
+
 export class Chapters {
   private readonly group = new THREE.Group();
   private readonly surfaces: THREE.Mesh[] = [];
@@ -244,6 +248,12 @@ export class Chapters {
       b.type = 'button';
       b.textContent = open ? label : `🔒 ${label.slice(label.indexOf(' ') + 1)}`;
       b.disabled = !open;
+      // Ilustración de cada capítulo (public/arte, generadas en v0.9).
+      const art = CHAPTER_ART[choice.kind];
+      if (art) {
+        b.classList.add('chapter-art');
+        b.style.backgroundImage = `linear-gradient(90deg,rgba(10,14,30,.82),rgba(10,14,30,.35)),url(arte/${art}.webp)`;
+      }
       // Al levantar el dedo sin deslizar: así se puede mover el libro empezando encima de un capítulo.
       b.addEventListener('pointerdown', (e) => e.stopPropagation());
       bindTap(b, () => {
@@ -350,6 +360,9 @@ function injectStyles(): void {
     .chapter-menu button{min-height:52px;border-radius:12px;border:0;font-size:19px;font-weight:700;background:#3d5afe;color:#fff}
     .chapter-menu button:disabled{background:#555;color:#bbb}
     .chapter-menu .chapter-close{background:#777}
+    .chapter-menu .chapter-art{background-size:cover;background-position:center;text-align:left;padding:0 14px;
+      text-shadow:0 1px 3px #000;border:2px solid rgba(255,255,255,.55)}
+    .chapter-menu .chapter-art:disabled{filter:grayscale(1) brightness(.7)}
     @media (max-height:500px){.chapter-menu{display:grid;grid-template-columns:1fr 1fr}.chapter-menu h2,.chapter-menu .chapter-close{grid-column:1/-1}}
     /* Móvil en horizontal: tres columnas para que quepan todos y el botón Cerrar sin desplazar. */
     @media (max-height:500px) and (min-width:640px){.chapter-menu{width:min(94vw,640px);grid-template-columns:1fr 1fr 1fr;padding:12px}

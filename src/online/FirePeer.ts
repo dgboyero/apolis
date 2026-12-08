@@ -11,6 +11,10 @@ import type { ConnLike, PeerError, PeerLike } from '../net/Transport';
 // Rutas: rooms/{CODE}/host, rooms/{CODE}/sig/{para}/{de}, rooms/{CODE}/relay/{para}/{de}.
 
 export const RTC_TIMEOUT_MS = 8000;
+// Latido del anfitrión en rooms/{CODE}/host/b (hora del servidor). Si deja de latir, la sala se da por perdida
+// sin esperar a que el servidor note el corte (eso tarda hasta un par de minutos si el móvil se queda sin red).
+export const BEAT_MS = 1500;
+export const STALE_MS = 4000;
 const RELAY_INTERVAL_MS = 100;
 // Mensajes que se pueden quitar del lote si llega otro más nuevo del mismo tipo.
 const LATEST_ONLY = new Set(['pos', 'mobs', 'time']);
@@ -325,6 +329,7 @@ export class FirePeer extends Emitter implements PeerLike {
   readonly uid: string;
   private subs: Unsubscribe[] = [];
   private conns = new Map<string, FireConn>();
+  private beat = 0;
 
   constructor(readonly options: FirePeerOptions, hostId: string | null) {
     super();
@@ -372,6 +377,9 @@ export class FirePeer extends Emitter implements PeerLike {
     if (this.destroyed) return;
     // Al salir sin avisar se borra la sala entera.
     await onDisconnect(room).remove().catch(() => {});
+    const beat = () => void set(child(room, 'host/b'), serverTimestamp()).catch(() => {});
+    beat();
+    this.beat = window.setInterval(beat, BEAT_MS);
     const inbox = child(room, `sig/${this.uid}`);
     this.subs.push(onValue(inbox, (snap) => {
       const all = (snap.val() ?? {}) as Record<string, Signal>;
@@ -405,9 +413,23 @@ export class FirePeer extends Emitter implements PeerLike {
       this.conns.set(host.uid, conn);
       proxy.bind(conn);
       void conn.start().catch(() => this.fail('network'));
-      // Si el anfitrión cierra la sala, la conexión se corta.
-      const unsub = onValue(child(room, 'host'), (s) => { if (!s.exists()) conn?.close(); });
-      this.subs.push(unsub);
+      // Si el anfitrión cierra la sala o deja de latir, la conexión se corta.
+      let lastBeat: unknown;
+      let seen = Date.now();
+      let beating = false;
+      const unsub = onValue(child(room, 'host'), (s) => {
+        if (!s.exists()) { conn?.close(); return; }
+        const b = (s.val() as { b?: unknown }).b;
+        if (b !== lastBeat) {
+          lastBeat = b;
+          seen = Date.now();
+          beating ||= b !== undefined;
+        }
+      });
+      const watch = window.setInterval(() => {
+        if (beating && Date.now() - seen > STALE_MS) conn?.close();
+      }, 500);
+      this.subs.push(unsub, () => window.clearInterval(watch));
     }).catch((error) => this.fail(isPermission(error) ? 'private' : 'network'));
     return proxy;
   }
@@ -423,6 +445,7 @@ export class FirePeer extends Emitter implements PeerLike {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    window.clearInterval(this.beat);
     this.subs.forEach((u) => u());
     this.subs = [];
     for (const conn of [...this.conns.values()]) conn.close();

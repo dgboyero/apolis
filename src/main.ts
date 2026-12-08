@@ -17,6 +17,9 @@ import { CropMesh } from './farming/CropMesh';
 import { DayNight } from './time/DayNight';
 import { Clock } from './time/Clock';
 import { SaveGame, SaveData } from './save/SaveGame';
+import { SkyEnv } from './render/SkyEnv';
+import { Dim } from './world/gen/ChunkGen';
+import { DimensionMap } from './dims/DimensionMap';
 import { OLD_PLAY_SLOT, loadLocal, markMigrated } from './save/Legacy';
 import { Lobby } from './net/Lobby';
 import { Net, playerName } from './net/Net';
@@ -336,7 +339,17 @@ const atmosphere = new DimensionAtmosphere(scene, hemi, sun, clouds.mesh);
 const worldHooks = new WorldHooks(() => currentGens(gameSeed));
 // Mi barrio: zona real privada, solo con cuenta permitida (paquete en Firestore, nada en el repositorio).
 const barrio = new Barrio(ctx);
-dimensions.onChange((_d, env) => atmosphere.set(_d, env));
+// Cielo de cada dimensión (v0.9.1, src/render/SkyEnv.ts): degradado, sol o luna y ceniza, copos o esporas.
+// En el mundo principal manda el cielo de siempre (día y noche, temporada y calidad).
+const skyEnv = new SkyEnv(scene, new THREE.Fog(0, 1, 2));
+skyEnv.group.visible = false;
+scene.add(skyEnv.group);
+dimensions.onChange((_d, env) => {
+  atmosphere.set(_d, env);
+  const own = _d !== Dim.Main && _d !== Dim.Home && _d !== Dim.Park;
+  skyEnv.group.visible = own;
+  if (own) skyEnv.apply(_d, 1);
+});
 net.getMeta = () => (game ? {
   structures: game.structures, seasonal: game.seasonal?.serialize(), portals: game.chapters.serialize(),
   village: { placement: game.village.serialize().placement }, animals: game.animals.serialize().origin,
@@ -372,6 +385,11 @@ const mapView = new MapView({
   me: () => ({ name: net.myName, color: net.myColor }),
   portals: () => game?.chapters.serialize() ?? [],
 });
+// Mapa del mundo entero y de las dimensiones (v0.9.1).
+mapView.attachDimensions(new DimensionMap({
+  world, player, remotePlayers: { list: () => remotePlayers.list() },
+  me: () => ({ name: net.myName }), dimensions: () => currentGens(gameSeed).dims,
+}));
 
 // Lucha: punto único. Más adelante elegirá al azar entre FightMode y otro estilo (EnergyFight).
 interface FightOpts {
@@ -851,9 +869,11 @@ const flyVel = new THREE.Vector3();
 function frame(): void {
   if (inChapter) {
     atmosphere.restore();
+    skyEnv.group.visible = false;
     return;
   }
   const dt = Math.min(clock.getDelta(), 0.05);
+  if (skyEnv.group.visible) skyEnv.update(dt, camera.position);
   const g = game;
   // En lucha el mundo se congela. Con un panel abierto solo se para el jugador.
   const active = playing && !!g && !fighting && !dimensions.busy;

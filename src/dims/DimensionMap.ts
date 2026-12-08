@@ -7,7 +7,7 @@ import type { WorldDimensions } from './WorldDimensions';
 type MapPlayer = { name: string; x: number };
 type MapDeps = {
   world: World;
-  player: { pos: { x: number } };
+  player: { pos: { x: number; z: number } };
   remotePlayers: { list(): Iterable<MapPlayer> };
   me(): { name: string };
   dimensions(): WorldDimensions;
@@ -20,6 +20,9 @@ export class DimensionMap {
   private generator: WorldDimensions | null = null;
   private readonly dirty = new Set<number>();
   private row = 0;
+  // Filas en orden desde la del jugador hacia fuera (lo cercano sale primero) y paso de 2 en el mundo grande.
+  private order: number[] = [];
+  private step = 1;
   private title: HTMLElement | null = null;
   private roster: HTMLElement | null = null;
   private textIn = 0;
@@ -27,8 +30,9 @@ export class DimensionMap {
   bounds = dimBounds(Dim.Main);
 
   constructor(private readonly deps: MapDeps) {
-    deps.world.onChange((x, y, z, block, source) => {
-      if (x === -1 && y === 0 && z === 0 && block === Block.Air && source === 'system') {
+    deps.world.onChange((x, y, z, _block, source) => {
+      // Aviso global de v0.9: y = -1 (el mundo entero cambió, por ejemplo al cargar otra partida).
+      if (y < 0 && source === 'system') {
         this.generator = null;
         return;
       }
@@ -60,6 +64,14 @@ export class DimensionMap {
       this.canvas.height = this.bounds.z1 - this.bounds.z0;
       this.image = this.context.createImageData(this.canvas.width, this.canvas.height);
       this.row = 0;
+      this.step = this.canvas.width > 512 ? 2 : 1;
+      const rows = Math.ceil(this.canvas.height / this.step);
+      const mid = Math.max(0, Math.min(rows - 1, Math.floor((this.deps.player.pos.z - this.bounds.z0) / this.step)));
+      this.order = [mid];
+      for (let d = 1; this.order.length < rows; d++) {
+        if (mid - d >= 0) this.order.push(mid - d);
+        if (mid + d < rows) this.order.push(mid + d);
+      }
       this.dirty.clear();
       this.textIn = 0;
       if (this.title) this.title.textContent = dimName(dim);
@@ -96,18 +108,21 @@ export class DimensionMap {
     if (!image) return;
     const { dim, x0, z0 } = this.bounds;
     const { width, height } = image;
-    const start = this.row;
     const budget = performance.now() + 2;
     const gen = generator.gens(dim);
-    while (this.row < height && performance.now() < budget) {
-      const z = this.row++;
-      for (let x = 0; x < width; x++) {
+    const step = this.step;
+    const rows = this.order.length;
+    while (this.row < rows && performance.now() < budget) {
+      const z = this.order[this.row++] * step;
+      for (let x = 0; x < width; x += step) {
         const sample = gen.sample(x + x0, z + z0);
-        this.pixel(image, x + z * width, sample.top, sample.h);
+        for (let dz = 0; dz < step && z + dz < height; dz++) {
+          for (let dx = 0; dx < step && x + dx < width; dx++) this.pixel(image, x + dx + (z + dz) * width, sample.top, sample.h);
+        }
       }
+      this.context.putImageData(image, 0, 0, 0, z, width, Math.min(step, height - z));
     }
-    if (this.row > start) this.context.putImageData(image, 0, 0, 0, start, width, this.row - start);
-    if (this.row < height) return;
+    if (this.row < rows) return;
 
     const world = this.deps.world;
     for (const index of this.dirty) {

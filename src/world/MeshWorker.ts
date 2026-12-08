@@ -2,7 +2,7 @@ import { meshChunk, type ChunkResult, type MeshArrays, type MeshTables } from '.
 
 export type MeshRequest =
   | { type: 'init'; tables: MeshTables }
-  | { type: 'mesh'; key: number; cx: number; cz: number; version: number; vox: Uint8Array };
+  | { type: 'mesh'; key: number; cx: number; cz: number; version: number; vox: Uint8Array; biomes?: Uint8Array };
 
 export interface MeshReply {
   key: number;
@@ -25,7 +25,7 @@ self.onmessage = ({ data }: MessageEvent<MeshRequest>) => {
   }
   if (!tables) return;
   const start = performance.now();
-  const res = meshChunk(data.vox, data.cx, data.cz, tables);
+  const res = meshChunk(data.vox, data.cx, data.cz, tables, data.biomes);
   const reply: MeshReply = { key: data.key, version: data.version, res, ms: performance.now() - start };
   (self as unknown as Worker).postMessage(reply, [...buffers(res.solid), ...buffers(res.water)]);
 };
