@@ -149,14 +149,14 @@ async function runPass(browser, name, opts) {
   });
 
   const enterGame = async () => {
-    await page.goto(URL);
+    await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 90000 });
     await page.waitForSelector('[data-solo]', { timeout: 15000 });
     await sleep(800);
   };
 
   // ---------- 1. Mundo nuevo ----------
   await step('mundo_nuevo', async () => {
-    await page.goto(URL);
+    await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 90000 });
     await ev(async (tut) => {
       localStorage.clear();
       const dbs = indexedDB.databases ? await indexedDB.databases() : [{ name: 'apolis-saves' }];
@@ -816,7 +816,7 @@ async function runPass(browser, name, opts) {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await sleep(3000);
-    await page.reload();
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 90000 });
     await page.waitForSelector('[data-solo]', { timeout: 15000 });
     await sleep(1000);
     await press('[data-solo]', 'Jugar solo');
