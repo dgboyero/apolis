@@ -53,7 +53,7 @@ async function runPass(browser, name, opts) {
       const el = page.locator(sel).first();
       await el.waitFor({ state: 'visible', timeout: 4000 });
       const box = await el.boundingBox();
-      // Desde v0.9.5 los mandos son compactos en pantallas bajas: 44 px como mínimo (46 en 780x360).
+      // Desde v0.9.6 los mandos son compactos en pantallas bajas: 44 px como mínimo (46 en 780x360).
       if (mobile && box && (box.width < 44 || box.height < 44)) ok(false, `botón pequeño ${what || sel}`, `${Math.round(box.width)}x${Math.round(box.height)}`);
       // Un reintento: con swiftshader un fotograma lento a veces hace que el botón no parezca «estable».
       try {
