@@ -11,7 +11,7 @@ import {
 } from 'firebase/database';
 import type { FirebaseConfig } from './firebaseConfig';
 import type { SaveData } from '../save/SaveGame';
-import { pack, unpack } from '../world/WorldDiff';
+import { MAX_WORLD_BYTES, pack, unpack } from '../world/WorldDiff';
 import { FirePeer, isPermission } from './FirePeer';
 import type { PeerLike } from '../net/Transport';
 import { DualPeer } from './DualPeer';
@@ -75,6 +75,10 @@ interface WorldMeta {
 }
 
 const params = new URLSearchParams(location.search);
+// Seguridad: los emuladores (?emu, ?fakeuser) solo valen con el juego servido desde este ordenador.
+// En la web publicada un enlace con ?emu no cambia nada.
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const EMU = LOCAL_HOST && params.has('emu');
 
 // Copia de las claves apolis.* de este móvil (medallas, capítulos, ajustes, regalo diario...).
 function readKeys(): Array<{ k: string; v: string }> {
@@ -126,10 +130,13 @@ export async function encodeSave(save: SaveData): Promise<Uint8Array> {
 
 export async function decodeSave(bytes: Uint8Array): Promise<SaveData> {
   const len = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
-  const meta = fromJson(new TextDecoder().decode(await unpack(bytes.subarray(4, 4 + len)))) as {
+  // Seguridad: la partida viene de la nube (la escribe cualquiera de la familia): tamaño acotado al descomprimir.
+  if (len > bytes.byteLength - 4) throw new Error('Partida rota');
+  const meta = fromJson(new TextDecoder().decode(await unpack(bytes.subarray(4, 4 + len), MAX_WORLD_BYTES))) as {
     seed: number; player: SaveData['player']; extras: Record<string, unknown>;
-  };
-  const world = await unpack(bytes.subarray(4 + len));
+  } | null;
+  if (!meta || typeof meta !== 'object' || !Number.isFinite(meta.seed)) throw new Error('Partida rota');
+  const world = await unpack(bytes.subarray(4 + len), MAX_WORLD_BYTES);
   return { version: 1, seed: meta.seed, world, player: meta.player, extras: meta.extras ?? {} };
 }
 
@@ -159,7 +166,7 @@ export class Online {
     this.db = getDatabase(app);
     // Pruebas con los emuladores de Firebase: ?emu (solo conecta con este ordenador).
     // ?emu=200 suma 200 a los puertos (emuladores propios de una prueba sin tocar los de otra).
-    if (params.has('emu')) {
+    if (EMU) {
       const plus = Math.max(0, Math.min(1000, Number(params.get('emu')) || 0));
       connectAuthEmulator(this.auth, `http://127.0.0.1:${9099 + plus}`, { disableWarnings: true });
       connectFirestoreEmulator(this.fs, '127.0.0.1', 8085 + plus);
@@ -206,7 +213,7 @@ export class Online {
 
   async signIn(): Promise<void> {
     const fake = params.get('fakeuser');
-    if (params.has('emu') && fake) {
+    if (EMU && fake) {
       // Solo con emuladores: cuenta de Google de mentira para las pruebas automáticas.
       const token = JSON.stringify({ sub: `u-${fake}`, email: fake, email_verified: true });
       await signInWithCredential(this.auth, GoogleAuthProvider.credential(token));
