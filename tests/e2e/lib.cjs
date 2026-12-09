@@ -5,10 +5,13 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 function loadPlaywright() {
+  // Sin rutas con el usuario del PC en el repositorio: PLAYWRIGHT_PATH o la carpeta de trabajo del perfil.
+  const home = process.env.USERPROFILE || process.env.HOME || '';
   const tries = [
     'playwright',
-    'C:/Users/dgarciabo/AgentWorkspace/npm-global/node_modules/@playwright/mcp/node_modules/playwright',
-  ];
+    process.env.PLAYWRIGHT_PATH,
+    path.join(home, 'AgentWorkspace/npm-global/node_modules/@playwright/mcp/node_modules/playwright'),
+  ].filter(Boolean);
   for (const t of tries) {
     try { return require(t); } catch { /* siguiente */ }
   }
