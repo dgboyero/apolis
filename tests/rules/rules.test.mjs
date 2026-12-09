@@ -27,6 +27,8 @@ const config = {
 // Cuentas de prueba (dominio reservado .test, ningún correo real).
 const FAMILY = ['familia1@example.test', 'familia2@example.test'];
 const OUTSIDER = 'fuera@example.test';
+// Administrador (como papá): el primero de la familia. El segundo es un niño.
+const ADMIN = FAMILY[0];
 
 let failures = 0;
 let passes = 0;
@@ -68,6 +70,12 @@ async function seed() {
       { method: 'PUT', headers: { Authorization: 'Bearer owner' }, body: 'true' });
     if (!r2.ok) throw new Error(`seed rtdb ${r2.status} ${await r2.text()}`);
   }
+  const r3 = await fetch(`http://127.0.0.1:${DB_PORT}/admins/${encodeURIComponent(ADMIN.replace(/\./g, ','))}.json?ns=${NS}`,
+    { method: 'PUT', headers: { Authorization: 'Bearer owner' }, body: 'true' });
+  if (!r3.ok) throw new Error(`seed rtdb admins ${r3.status}`);
+  const ra = await fetch(`http://127.0.0.1:${FS_PORT}/v1/projects/${PROJECT}/databases/(default)/documents/admins?documentId=${encodeURIComponent(ADMIN)}`,
+    { method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: {} }) });
+  if (!ra.ok) throw new Error(`seed admins ${ra.status} ${await ra.text()}`);
   const res = await fetch(`http://127.0.0.1:${FS_PORT}/v1/projects/${PROJECT}/databases/(default)/documents/families/familia/config?documentId=main`,
     { method: 'POST', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields: { barrioKey: { stringValue: 'x'.repeat(44) } } }) });
@@ -132,7 +140,16 @@ async function main() {
   await expectOk('familia crea el mundo (como el primer anfitrión)', () => writeWorld(a, 0, 1, null));
   await expectOk('otro de la familia guarda el mundo (relevo)', () => writeWorld(b, 1, 1, 1, 1_000_000));
   await expectOk('se guarda más pequeño y se borran trozos sobrantes', () => writeWorld(a, 1, 1, 2, 500));
-  await expectOk('reinicio: época nueva', () => writeWorld(a, 1, 2, null));
+  await expectDenied('un niño (no administrador) reinicia el mundo', () => writeWorld(b, 1, 2, null));
+  await expectOk('administrador reinicia: época nueva', () => writeWorld(a, 1, 2, null));
+  await expectOk('un niño guarda el mundo de la época nueva', async () => {
+    const cur = (await getDoc(world(b))).data();
+    await writeWorld(b, 2, 2, cur.rev);
+  });
+  await expectDenied('un niño sube la época con setDoc', async () => {
+    const cur = (await getDoc(world(b))).data();
+    await setDoc(world(b), { ...cur, epoch: cur.epoch + 1, rev: cur.rev + 1 });
+  });
   await expectDenied('mundo con rev que salta', () => setDoc(world(a), { v: 1, epoch: 2, seed: 1, updatedAt: 1, parts: 1, size: 10, by: 'x', rev: 99 }));
   await expectDenied('mundo con época que salta', async () => {
     const cur = (await getDoc(world(a))).data();
@@ -151,27 +168,65 @@ async function main() {
   await expectDenied('trozo con texto en vez de bytes', () => setDoc(doc(world(a), 'parts', '0'), { b: 'hola' }));
   await expectDenied('trozo con nombre raro', () => setDoc(doc(world(a), 'parts', 'zz'), { b: bytes(10) }));
   await expectDenied('cuenta no permitida escribe un trozo', () => setDoc(doc(world(out), 'parts', '0'), { b: bytes(10) }));
+  await expectDenied('trozo con cero delante', () => setDoc(doc(world(a), 'parts', '01'), { b: bytes(10) }));
+  await expectDenied('un niño cambia un trozo fuera del guardado', () => setDoc(doc(world(b), 'parts', '0'), { b: bytes(10) }));
+  await expectDenied('un niño borra un trozo fuera del guardado', () => deleteDoc(doc(world(b), 'parts', '0')));
+  await expectDenied('un niño guarda la cabecera sin los trozos', async () => {
+    const cur = (await getDoc(world(b))).data();
+    await setDoc(world(b), { ...cur, rev: cur.rev + 1, parts: 3, size: 2000000 });
+  });
+  await expectDenied('guardado con un trozo de más allá de los que dice la cabecera', () => runTransaction(b.fs, async (tx) => {
+    const cur = (await tx.get(world(b))).data();
+    tx.set(doc(world(b), 'parts', '0'), { b: bytes(10) });
+    tx.set(doc(world(b), 'parts', '5'), { b: bytes(10) });
+    tx.set(world(b), { ...cur, rev: cur.rev + 1, parts: 1, size: 10 });
+  }));
+  await expectOk('administrador arregla un trozo a mano', async () => {
+    const cur = (await getDoc(world(a))).data();
+    const last = String(cur.parts - 1);
+    const old = (await getDoc(doc(world(a), 'parts', last))).data();
+    await setDoc(doc(world(a), 'parts', last), old);
+  });
 
   // Copias como writeBackup y prune.
-  const backup = (c, id, kind = 'auto') => {
+  const backupId = (c, t = Date.now()) => `${String(t).padStart(15, '0')}-${c.uid.slice(0, 6)}`;
+  const backup = (c, id, kind = 'auto', t = Number(id.split('-')[0])) => {
     const base = doc(c.fs, 'families', 'familia', 'backups', id);
     const batch = writeBatch(c.fs);
     batch.set(doc(base, 'parts', '0'), { b: bytes(100) });
-    batch.set(base, { t: Date.now(), kind, by: '', epoch: 1, seed: 1, parts: 1, size: 100 });
+    batch.set(base, { t, kind, by: '', epoch: 1, seed: 1, parts: 1, size: 100 });
     return batch.commit();
   };
-  const bid = `${String(Date.now()).padStart(15, '0')}-${a.uid.slice(0, 6)}`;
+  const bid = backupId(a);
   await expectOk('familia crea una copia', () => backup(a, bid));
   await expectOk('familia lee una copia', () => getDoc(doc(b.fs, 'families', 'familia', 'backups', bid)));
   await expectDenied('reescribir una copia', () => setDoc(doc(b.fs, 'families', 'familia', 'backups', bid), { t: 1, kind: 'auto', by: '', epoch: 1, seed: 1, parts: 1, size: 1 }));
   await expectDenied('reescribir el trozo de una copia', () => setDoc(doc(b.fs, 'families', 'familia', 'backups', bid, 'parts', '0'), { b: bytes(5) }));
-  await expectDenied('copia con tipo inventado', () => backup(a, `${String(Date.now() + 1).padStart(15, '0')}-x`, 'evil'));
-  await expectOk('limpieza de copias viejas (prune)', () => {
-    const batch = writeBatch(a.fs);
-    batch.delete(doc(a.fs, 'families', 'familia', 'backups', bid, 'parts', '0'));
-    batch.delete(doc(a.fs, 'families', 'familia', 'backups', bid));
+  await expectDenied('copia con tipo inventado', () => backup(a, backupId(a, Date.now() + 1), 'evil'));
+  await expectDenied('copia con fecha antigua (para que la limpieza borre las buenas)', () => backup(b, backupId(b, Date.now() - 86400000)));
+  await expectDenied('copia con fecha que no coincide con su id', () => backup(b, backupId(b, Date.now() + 3), 'auto', Date.now() - 86400000));
+  await expectDenied('trozo suelto en una copia ya hecha', () => setDoc(doc(b.fs, 'families', 'familia', 'backups', bid, 'parts', '1'), { b: bytes(5) }));
+  const prune = (c) => {
+    const batch = writeBatch(c.fs);
+    batch.delete(doc(c.fs, 'families', 'familia', 'backups', bid, 'parts', '0'));
+    batch.delete(doc(c.fs, 'families', 'familia', 'backups', bid));
     return batch.commit();
+  };
+  await expectDenied('un niño borra copias (limpieza)', () => prune(b));
+  await expectDenied('un niño borra solo el trozo de una copia', () => deleteDoc(doc(b.fs, 'families', 'familia', 'backups', bid, 'parts', '0')));
+  await expectOk('niño: crea su copia diaria aunque no pueda limpiar', () => backup(b, backupId(b, Date.now() + 2)));
+  await expectOk('administrador limpia copias viejas (prune)', () => prune(a));
+  await expectOk('administrador mira si lo es (admins/su correo)', async () => {
+    const snap = await getDoc(doc(a.fs, 'admins', ADMIN));
+    if (!snap.exists()) throw new Error('no aparece como administrador');
   });
+  await expectOk('un niño mira si es administrador (no lo es)', async () => {
+    const snap = await getDoc(doc(b.fs, 'admins', FAMILY[1]));
+    if (snap.exists()) throw new Error('aparece como administrador');
+  });
+  await expectDenied('un niño lee el documento de administrador de otro', () => getDoc(doc(b.fs, 'admins', ADMIN)));
+  await expectDenied('un niño se hace administrador', () => setDoc(doc(b.fs, 'admins', FAMILY[1]), {}));
+  await expectDenied('cuenta no permitida mira si es administrador', () => getDoc(doc(out.fs, 'admins', OUTSIDER)));
   await expectDenied('otra colección dentro de la familia', () => setDoc(doc(a.fs, 'families', 'familia', 'otra', 'x'), { a: 1 }));
 
   await expectOk('perfil propio', () => setDoc(doc(a.fs, 'users', a.uid, 'family', 'main'), { inv: '{}', t: 1 }, { merge: true }));
@@ -203,14 +258,21 @@ async function main() {
   await expectDenied('otro borra la sala con anfitrión vivo', () => set(ref(b.db, 'rooms/FAMI/host'), null));
   await expectDenied('otro se pone de anfitrión en sala ajena', () => set(ref(b.db, 'rooms/FAMI/host'), { uid: b.uid, nick: 'x', t: 1 }));
   await expectDenied('sala con código en minúsculas', () => set(ref(a.db, 'rooms/fami/host'), { uid: a.uid, nick: 'x', t: 1 }));
+  await expectDenied('anfitrión con hora en el futuro', () => set(ref(a.db, 'rooms/FAMC/host'), { uid: a.uid, nick: 'x', t: Date.now() + 3600000 }));
+  await expectDenied('latido en el futuro', () => set(ref(a.db, 'rooms/FAMI/host/b'), Date.now() + 3600000));
+  await expectDenied('señal en una sala sin anfitrión', () => set(ref(b.db, `rooms/FAMD/sig/${a.uid}/${b.uid}`), { n: 'x', t: serverTimestamp() }));
+  await expectDenied('señal a alguien que no es el anfitrión', () => set(ref(b.db, `rooms/FAMI/sig/${out.uid ?? 'otro'}/${b.uid}`), { n: 'x', t: serverTimestamp() }));
   // Invitado b: señales y relé.
   await expectOk('invitado abre su señal', () => set(ref(b.db, `rooms/FAMI/sig/${a.uid}/${b.uid}`), { n: 'abc123', t: serverTimestamp() }));
   await expectOk('invitado manda oferta y candidato', async () => {
     await update(ref(b.db, `rooms/FAMI/sig/${a.uid}/${b.uid}`), { offer: 'v=0 sdp' });
-    await push(ref(b.db, `rooms/FAMI/sig/${a.uid}/${b.uid}/c`), JSON.stringify({ candidate: 'x' }));
+    await set(ref(b.db, `rooms/FAMI/sig/${a.uid}/${b.uid}/c/0`), JSON.stringify({ candidate: 'x' }));
     await update(ref(b.db, `rooms/FAMI/sig/${a.uid}/${b.uid}`), { relay: 'abc123' });
   });
   await expectDenied('señal con campo extra', () => update(ref(b.db, `rooms/FAMI/sig/${a.uid}/${b.uid}`), { evil: 'x' }));
+  await expectDenied('candidato 31 (como mucho 30 por conexión)', () => set(ref(b.db, `rooms/FAMI/sig/${a.uid}/${b.uid}/c/31`), 'x'));
+  await expectDenied('candidato con clave de push (sin tope)', () => push(ref(b.db, `rooms/FAMI/sig/${a.uid}/${b.uid}/c`), 'x'));
+  await expectDenied('señal que es un texto suelto', () => set(ref(b.db, `rooms/FAMI/sig/${a.uid}/${b.uid}`), 'hola'));
   await expectDenied('señal a nombre de otro', () => set(ref(b.db, `rooms/FAMI/sig/${b.uid}/${a.uid}`), { n: 'x', t: 1 }));
   await expectOk('anfitrión responde', () => set(ref(a.db, `rooms/FAMI/sig/${b.uid}/${a.uid}`), { n: 'abc123', t: serverTimestamp(), answer: 'v=0' }));
   let msgKey = '';
@@ -221,6 +283,12 @@ async function main() {
   await expectOk('lote grande (trozo del mundo de 64 KB en base64)', () => push(ref(b.db, `rooms/FAMI/relay/${a.uid}/${b.uid}`), { n: 'abc123', d: ['x'.repeat(90000)] }));
   await expectDenied('lote con mensaje enorme', () => push(ref(b.db, `rooms/FAMI/relay/${a.uid}/${b.uid}`), { n: 'abc123', d: ['x'.repeat(250000)] }));
   await expectDenied('lote sin nonce', () => push(ref(b.db, `rooms/FAMI/relay/${a.uid}/${b.uid}`), { d: ['x'] }));
+  await expectDenied('lote con más de 1000 mensajes', () => push(ref(b.db, `rooms/FAMI/relay/${a.uid}/${b.uid}`), { n: 'x', d: { 1000: 'x' } }));
+  await expectDenied('lote con d de texto suelto', () => push(ref(b.db, `rooms/FAMI/relay/${a.uid}/${b.uid}`), { n: 'x', d: 'x' }));
+  await expectDenied('anfitrión escribe en el buzón de otro como si fuera el invitado', () => push(ref(a.db, `rooms/FAMI/relay/${a.uid}/${b.uid}`), { n: 'x', d: ['x'] }));
+  await expectDenied('anfitrión cambia la señal del invitado', () => update(ref(a.db, `rooms/FAMI/sig/${a.uid}/${b.uid}`), { offer: 'falsa' }));
+  await expectDenied('anfitrión escribe en toda la sala de golpe', () => set(ref(a.db, 'rooms/FAMI'), { host: { uid: a.uid, nick: 'x', t: Date.now() } }));
+  await expectDenied('invitado borra todas las señales de la sala', () => remove(ref(b.db, 'rooms/FAMI/sig')));
   await expectDenied('invitado manda un lote a nombre de otro', () => push(ref(b.db, `rooms/FAMI/relay/${a.uid}/${a.uid}`), { n: 'x', d: ['x'] }));
   await expectOk('anfitrión borra el lote leído', () => remove(ref(a.db, `rooms/FAMI/relay/${a.uid}/${b.uid}/${msgKey}`)));
   await expectOk('invitado vacía su buzón (clearInbox)', () => remove(ref(b.db, `rooms/FAMI/relay/${b.uid}/${a.uid}`)));
@@ -232,13 +300,24 @@ async function main() {
     return null;
   }).then((r) => { if (!r.committed) throw new Error('no committed'); }));
   await expectOk('reservar la sala liberada', () => claim(b, 'FAMB'));
-  await expectOk('anfitrión cierra su sala', () => remove(ref(a.db, 'rooms/FAMI')));
+  // Anfitrión sin latido (se cortó antes del primero): se libera cuando su hora es vieja.
+  await ownerPut('rooms/FAME/host', { uid: 'viejo', nick: 'x', t: Date.now() - 120000 });
+  await expectOk('liberar sala sin latido y con hora vieja', () => remove(ref(b.db, 'rooms/FAME/host')));
+  await ownerPut('rooms/FAMF/host', { uid: 'viejo', nick: 'x', t: Date.now() });
+  await expectDenied('liberar sala sin latido pero recién reservada', () => remove(ref(b.db, 'rooms/FAMF/host')));
+  await expectOk('anfitrión cierra su sala (FirePeer.destroy)', () => update(ref(a.db, 'rooms/FAMI'), { host: null, sig: null, relay: null }));
 
   await expectOk('relevo propio', () => set(ref(b.db, 'family/handover'), { uid: b.uid, t: Date.now() }));
   await expectDenied('relevo a nombre de otro', () => set(ref(b.db, 'family/handover'), { uid: a.uid, t: Date.now() }));
-  await expectOk('aviso de mundo nuevo', () => set(ref(a.db, 'family/reset'), { epoch: 2, by: 'Hugo', kind: 'reset', t: serverTimestamp() }));
-  await expectDenied('aviso con tipo inventado', () => set(ref(a.db, 'family/reset'), { epoch: 2, by: 'Hugo', kind: 'evil', t: 1 }));
-  await expectDenied('aviso con nombre enorme', () => set(ref(a.db, 'family/reset'), { epoch: 2, by: 'x'.repeat(500), kind: 'reset', t: 1 }));
+  await expectDenied('relevo con hora en el futuro', () => set(ref(b.db, 'family/handover'), { uid: b.uid, t: Date.now() + 3600000 }));
+  await expectDenied('un niño manda el aviso de mundo nuevo', () => set(ref(b.db, 'family/reset'), { epoch: 2, by: 'Iker', kind: 'reset', t: serverTimestamp() }));
+  await expectOk('administrador manda el aviso de mundo nuevo', () => set(ref(a.db, 'family/reset'), { epoch: 2, by: 'Hugo', kind: 'reset', t: serverTimestamp() }));
+  await expectDenied('aviso con la misma época', () => set(ref(a.db, 'family/reset'), { epoch: 2, by: 'Hugo', kind: 'reset', t: serverTimestamp() }));
+  await expectOk('aviso seguido con época nueva (reiniciar y recuperar)', () => set(ref(a.db, 'family/reset'), { epoch: 3, by: 'Hugo', kind: 'restore', t: serverTimestamp() }));
+  await expectDenied('aviso con hora inventada', () => set(ref(a.db, 'family/reset'), { epoch: 4, by: 'Hugo', kind: 'reset', t: 1 }));
+  await expectDenied('aviso con tipo inventado', () => set(ref(a.db, 'family/reset'), { epoch: 5, by: 'Hugo', kind: 'evil', t: serverTimestamp() }));
+  await expectDenied('aviso con nombre enorme', () => set(ref(a.db, 'family/reset'), { epoch: 5, by: 'x'.repeat(500), kind: 'reset', t: serverTimestamp() }));
+  await expectDenied('leer la lista de administradores', () => get(ref(a.db, 'admins')));
   await expectDenied('nodo inventado en la familia', () => set(ref(a.db, 'family/evil'), 1));
   await expectDenied('nodo inventado en la raíz', () => set(ref(a.db, 'evil'), 1));
   await expectDenied('leer la lista de permitidos', () => get(ref(a.db, 'allowed')));

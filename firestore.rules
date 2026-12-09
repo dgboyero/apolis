@@ -3,6 +3,8 @@ rules_version = '2';
 // Ningún correo escrito aquí.
 // Rama seguridad (2026-12-08): esquema y tamaños en el mundo de la familia, configuración de solo lectura,
 // copias que no se pueden reescribir y solo cuentas de Google. Pruebas: npm run test:rules (emuladores).
+// Administradores (lista admins, la rellena papá en la consola): solo ellos cambian la época del mundo
+// (reiniciar, recuperar una copia, subir un mundo) y borran copias.
 service cloud.firestore {
   match /databases/{database}/documents {
     function allowed() {
@@ -10,6 +12,10 @@ service cloud.firestore {
         && request.auth.token.email_verified == true
         && request.auth.token.firebase.sign_in_provider == 'google.com'
         && exists(/databases/$(database)/documents/allowed/$(request.auth.token.email.lower()));
+    }
+    function admin() {
+      return allowed()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.token.email.lower()));
     }
     function shortText(v, n) {
       return v is string && v.size() <= n;
@@ -23,8 +29,24 @@ service cloud.firestore {
         && request.resource.data.b is bytes
         && request.resource.data.b.size() <= 900000;
     }
+    // Índice de trozo sin ceros delante (0 a 19), como los pide el lector.
     function validPartId(i) {
-      return i.matches('^[0-9]{1,2}$');
+      return i.matches('^(0|1?[1-9]|10)$');
+    }
+    function worldPath() {
+      return /databases/$(database)/documents/families/familia/world/main;
+    }
+    // Guardado normal: el trozo va en la misma transacción que sube rev de uno en uno en world/main.
+    function savingWorld() {
+      return existsAfter(worldPath())
+        && getAfter(worldPath()).data.rev == (exists(worldPath()) ? get(worldPath()).data.get('rev', 0) : 0) + 1;
+    }
+    function backupPath(id) {
+      return /databases/$(database)/documents/families/familia/backups/$(id);
+    }
+    // Hora en milisegundos cerca de la del servidor (5 minutos de margen por el reloj del móvil).
+    function nearNow(t) {
+      return t is int && t > request.time.toMillis() - 300000 && t < request.time.toMillis() + 300000;
     }
 
     // Perfil y mundos de cada jugador: solo su dueño.
@@ -50,7 +72,7 @@ service cloud.firestore {
         allow read: if allowed();
         allow write: if false;
       }
-      // Mundo compartido: época y rev solo avanzan de uno en uno (nadie vuelve atrás el mundo sin dejar copia).
+      // Mundo compartido: rev avanza de uno en uno y la época solo la sube un administrador, de uno en uno.
       match /world/main {
         allow read: if allowed();
         allow create, update: if allowed()
@@ -61,36 +83,57 @@ service cloud.firestore {
           && request.resource.data.size <= request.resource.data.parts * 900000
           && shortText(request.resource.data.by, 64)
           && isInt(request.resource.data.rev)
+          && isInt(request.resource.data.get('v', 1)) && isInt(request.resource.data.get('updatedAt', 0))
+          // El último trozo existe al acabar la escritura (cabecera y trozos van juntos).
+          && existsAfter(/databases/$(database)/documents/families/familia/world/main/parts/$(string(request.resource.data.parts - 1)))
           && (resource == null
             || (request.resource.data.rev == resource.data.get('rev', 0) + 1
-              && (request.resource.data.epoch == resource.data.epoch || request.resource.data.epoch == resource.data.epoch + 1)));
+              && (request.resource.data.epoch == resource.data.epoch
+                || (request.resource.data.epoch == resource.data.epoch + 1 && admin()))));
         allow delete: if false;
+        // Trozos: solo dentro del guardado normal (misma transacción que la cabecera) o un administrador.
         match /parts/{i} {
           allow read: if allowed();
-          allow create, update: if allowed() && validPartId(i) && validPart();
-          allow delete: if allowed() && validPartId(i);
+          allow create, update: if allowed() && validPartId(i) && validPart()
+            && ((savingWorld() && int(i) < getAfter(worldPath()).data.parts) || admin());
+          allow delete: if allowed() && validPartId(i)
+            && ((savingWorld() && int(i) >= getAfter(worldPath()).data.parts) || admin());
         }
       }
-      // Copias (las 10 últimas): se crean y se borran (limpieza), nunca se reescriben.
+      // Copias (las 10 últimas): las crea cualquiera de la familia, solo un administrador las borra (limpieza)
+      // y nunca se reescriben.
       match /backups/{id} {
         allow read: if allowed();
+        // La fecha es la del servidor (no se puede inventar para que la limpieza borre las buenas) y va en el id.
         allow create: if allowed() && id.matches('^[0-9]{15}-[A-Za-z0-9_-]{1,6}$')
           && request.resource.data.keys().hasOnly(['t', 'kind', 'by', 'epoch', 'seed', 'parts', 'size'])
+          && nearNow(request.resource.data.t) && int(id.split('-')[0]) == request.resource.data.t
           && request.resource.data.kind in ['auto', 'reset', 'restore', 'upload']
           && shortText(request.resource.data.by, 64)
+          && isInt(request.resource.data.epoch) && isInt(request.resource.data.seed)
           && isInt(request.resource.data.parts) && request.resource.data.parts >= 1 && request.resource.data.parts <= 20
-          && isInt(request.resource.data.size) && request.resource.data.size <= request.resource.data.parts * 900000;
+          && isInt(request.resource.data.size) && request.resource.data.size >= 0
+          && request.resource.data.size <= request.resource.data.parts * 900000;
         allow update: if false;
-        allow delete: if allowed();
+        allow delete: if admin();
         match /parts/{i} {
           allow read: if allowed();
-          allow create: if allowed() && validPartId(i) && validPart();
+          // Solo junto con la copia nueva (mismo lote): una copia ya hecha no se rellena después.
+          allow create: if allowed() && validPartId(i) && validPart()
+            && !exists(backupPath(id)) && existsAfter(backupPath(id))
+            && int(i) < getAfter(backupPath(id)).data.parts;
           allow update: if false;
-          allow delete: if allowed();
+          allow delete: if admin();
         }
       }
     }
 
+    // Administradores: cada cuenta de la familia puede leer solo su propio documento (así sabe si lo es).
+    // La lista solo se toca desde la consola.
+    match /admins/{email} {
+      allow get: if allowed() && email == request.auth.token.email.lower();
+      allow list, write: if false;
+    }
     // La lista de permitidos solo se toca desde la consola.
     match /allowed/{email} {
       allow read, write: if false;
