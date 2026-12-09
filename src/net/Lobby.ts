@@ -1,4 +1,4 @@
-import { normalizeCode, playerName, type Net } from './Net';
+import { normalizeCode, playerName, validCodeLength, type Net } from './Net';
 
 const NAME_KEY = 'apolis.playerName';
 
@@ -38,7 +38,7 @@ export class Lobby {
         </section>
         <form data-join-form hidden>
           <label for="lobby-code">Escribe el código de tu amigo</label>
-          <input id="lobby-code" type="text" maxlength="4" inputmode="text"
+          <input id="lobby-code" type="text" maxlength="6" inputmode="text"
             autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="go">
           <button type="submit">¡Vamos!</button>
           <button type="button" data-back>Volver</button>
@@ -68,6 +68,9 @@ export class Lobby {
       this.progress.hidden = percent === null;
       if (percent !== null) this.progress.value = percent;
     };
+
+    // Sala sin cuenta: el anfitrión ve quién entra y puede sacarlo con un botón.
+    net.onGuestJoin = (id, name) => showJoinNotice(name, () => net.kick(id));
 
     try {
       const saved = localStorage.getItem(NAME_KEY);
@@ -103,8 +106,8 @@ export class Lobby {
     this.joinForm.addEventListener('submit', (event) => {
       event.preventDefault();
       const code = this.codeInput.value;
-      if (code.length !== 4) {
-        this.message.textContent = 'Faltan letras. El código tiene 4';
+      if (!validCodeLength(code)) {
+        this.message.textContent = 'Faltan letras. El código tiene 6';
         this.codeInput.focus();
         return;
       }
@@ -192,4 +195,36 @@ export class Lobby {
     this.root.hidden = true;
     this.onPlay();
   }
+}
+
+// Aviso «Ha entrado X» con el botón Sacar, arriba en el centro, durante 20 segundos. El apodo va como texto.
+function showJoinNotice(name: string, onKick: () => void): void {
+  const box = document.createElement('div');
+  box.dataset.joinNotice = '';
+  box.setAttribute('role', 'status');
+  box.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:80;display:flex;gap:10px;' +
+    'align-items:center;max-width:92vw;padding:10px 14px;border-radius:16px;background:#fffdf6;color:#172234;' +
+    'font:600 16px system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.3)';
+  const text = document.createElement('span');
+  text.textContent = `👋 ${name} ha entrado en tu partida`;
+  const kick = document.createElement('button');
+  kick.type = 'button';
+  kick.dataset.kick = '';
+  kick.textContent = 'Sacar';
+  kick.style.cssText = 'min-height:40px;padding:0 14px;border:0;border-radius:12px;background:#b23b32;color:#fff;font:inherit';
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.textContent = 'Vale';
+  ok.style.cssText = 'min-height:40px;padding:0 14px;border:0;border-radius:12px;background:#2e9d57;color:#fff;font:inherit';
+  const close = () => { window.clearTimeout(timer); box.remove(); };
+  const timer = window.setTimeout(close, 20000);
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'touchstart']) box.addEventListener(type, (e) => e.stopPropagation());
+  kick.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onKick();
+    close();
+  });
+  ok.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+  box.append(text, kick, ok);
+  document.body.append(box);
 }

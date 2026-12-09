@@ -911,7 +911,10 @@ const online = mountOnline(startEl, lobby, SAVE_SLOT, {
   },
 });
 void online.ready.then((svc) => {
-  if (svc) net.peerFactory = (id) => svc.makePeer(id, net.defaultPeerFactory);
+  if (svc) {
+    net.peerFactory = (id) => svc.makePeer(id, net.defaultPeerFactory);
+    net.accountReady = () => svc.signedIn;
+  }
   minis.attachOnline(svc);
   barrio.attach(svc);
 });

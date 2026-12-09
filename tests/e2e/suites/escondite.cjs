@@ -43,8 +43,8 @@ async function hostRoom(s, url) {
   for (let i = 0; i < 120 && !(await s.visible('[data-host]')); i++) await sleep(250);
   await s.tap('[data-host]', 'Invitar a un amigo');
   let code = '';
-  for (let i = 0; i < 240 && !/^[A-Z0-9]{4}$/.test(code); i++) { await sleep(250); code = (await s.ev(() => document.querySelector('[data-room-code]')?.textContent?.trim() ?? '')) || ''; }
-  s.ok(/^[A-Z0-9]{4}$/.test(code), 'código de sala', code);
+  for (let i = 0; i < 240 && !/^[A-Z0-9]{4}([A-Z0-9]{2})?$/.test(code); i++) { await sleep(250); code = (await s.ev(() => document.querySelector('[data-room-code]')?.textContent?.trim() ?? '')) || ''; }
+  s.ok(/^[A-Z0-9]{6}$/.test(code), 'código de sala sin cuenta (6 letras)', code);
   return code;
 }
 

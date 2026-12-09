@@ -14,7 +14,6 @@ import type { SaveData } from '../save/SaveGame';
 import { MAX_WORLD_BYTES, pack, unpack } from '../world/WorldDiff';
 import { FirePeer, isPermission } from './FirePeer';
 import type { PeerLike } from '../net/Transport';
-import { DualPeer } from './DualPeer';
 
 // Todo lo online de Apolis (se carga con import dinámico solo si hay configuración):
 // cuenta de Google, guardado en la nube, presencia, amigos por código y transporte para jugar por internet.
@@ -489,17 +488,15 @@ export class Online {
 
   // ---------- Partidas por internet ----------
 
-  // Anfitrión: sala en Firebase y además PeerJS (así entra también un amigo sin cuenta en el mismo wifi).
-  // Invitado: busca la sala en Firebase. Si no está, Net prueba con PeerJS.
+  // Con la cuenta de la familia todo va por Firebase: el anfitrión no publica su sala en el servidor público
+  // de PeerJS (seguridad: un desconocido no puede entrar adivinando el código). Sin cuenta, PeerJS (Net).
   makePeer(id: string | null, fallback: (id: string | null) => PeerLike): PeerLike {
     const user = this.user;
     if (!user || this.state.phase !== 'in') return fallback(id);
-    const fire = new FirePeer({
+    return new FirePeer({
       db: this.db, uid: user.uid, nick: this.hooks.nick(), iceServers: ICE_SERVERS,
       onRelay: () => this.hooks.onRelay(),
       forceRelay: params.has('relay'),
     }, id);
-    if (!id) return fire;
-    return new DualPeer(fire, () => fallback(id));
   }
 }

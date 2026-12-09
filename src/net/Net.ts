@@ -11,7 +11,12 @@ import type { RemotePlayers } from './RemotePlayers';
 import { PLAYER_COLORS } from './RemotePlayers';
 import type { FlagData, Flags } from './Flags';
 
+// Letras de los códigos de sala (sin I, L ni O, que se confunden con 1 y 0).
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+// Salas con cuenta de la familia (Firebase): 4 letras. Sin cuenta (servidor público de PeerJS): 6 letras,
+// unos 148 millones de códigos, para que un desconocido no acierte uno al azar.
+const FAMILY_CODE_LENGTH = 4;
+const PUBLIC_CODE_LENGTH = 6;
 // El mundo (unos 3 MB) viaja en trozos de 64 KB. PeerJS los parte a su vez en paquetes de 16 KB.
 const CHUNK_BYTES = 64 * 1024;
 // Control de flujo: no se manda otro trozo mientras haya más de esto esperando en el canal.
@@ -42,7 +47,8 @@ const PEER_OPTIONS = {
 const GAME_TYPES = new Set(['mobs', 'hit', 'prize', 'chest', 'time', 'feed', 'buy', 'pick', 'hunt', 'fun', 'funx']);
 // Estos se pueden perder sin problema: el siguiente los sustituye.
 const DROPPABLE = new Set(['pos', 'mobs', 'time', 'fun']);
-const TEXT_NOT_FOUND = 'No encontramos esa partida. Mira bien las cuatro letras';
+const TEXT_NOT_FOUND = 'No encontramos esa partida. Mira bien las letras';
+const TEXT_KICKED = 'El anfitrión te ha sacado de la partida';
 export const TEXT_PRIVATE = 'Esta partida es privada. Pídele a papá que te dé permiso';
 const TEXT_RETRY = 'Se cortó la conexión. Probando otra vez…';
 
@@ -144,6 +150,10 @@ interface Session {
   timer: number;
   positions: number;
   retries: number;
+  // Sala sin cuenta, publicada en PeerJS: el anfitrión ve quién entra y puede sacarlo.
+  publicRoom: boolean;
+  // Ids y nombres de los que el anfitrión ha sacado (no vuelven a entrar en esta partida).
+  kicked: Set<string>;
 }
 
 class CodeInUse extends Error {}
@@ -151,8 +161,13 @@ class CodeInUse extends Error {}
 export function normalizeCode(value: string): string {
   return Array.from(value.toUpperCase())
     .filter((letter) => CODE_LETTERS.includes(letter))
-    .slice(0, 4)
+    .slice(0, PUBLIC_CODE_LENGTH)
     .join('');
+}
+
+// Un código vale con 4 letras (sala de la familia) o con 6 (sala sin cuenta).
+export function validCodeLength(code: string): boolean {
+  return code.length === FAMILY_CODE_LENGTH || code.length === PUBLIC_CODE_LENGTH;
 }
 
 export function playerName(value: string): string {
@@ -163,9 +178,9 @@ export function playerName(value: string): string {
   return Array.from(clean).slice(0, 16).join('') || 'Explorador';
 }
 
-function newCode(): string {
+function newCode(length: number): string {
   return Array.from(
-    crypto.getRandomValues(new Uint32Array(4)),
+    crypto.getRandomValues(new Uint32Array(length)),
     (value) => CODE_LETTERS[value % CODE_LETTERS.length],
   ).join('');
 }
@@ -249,6 +264,10 @@ export class Net {
     return (id ? new PeerCtor(id, PEER_OPTIONS) : new PeerCtor(PEER_OPTIONS)) as unknown as PeerLike;
   };
   peerFactory: PeerFactory = this.defaultPeerFactory;
+  // main: verdadero con la cuenta de la familia lista (entonces las salas van solo por Firebase).
+  accountReady: (() => boolean) | null = null;
+  // Anfitrión de una sala sin cuenta: ha entrado alguien (id de la conexión y apodo). Lobby enseña el aviso.
+  onGuestJoin: ((id: string, name: string) => void) | null = null;
 
   constructor(
     private readonly world: World,
@@ -305,6 +324,15 @@ export class Net {
     else if (link?.sending && !DROPPABLE.has(message.t)) link.queue.push(message);
   }
 
+  // Id propio en la sala (el que ven los demás) y, en el invitado, el id del anfitrión.
+  get myPeerId(): string | null {
+    return this.session?.peer.id ?? null;
+  }
+
+  get hostPeerId(): string | null {
+    return this.session?.role === 'guest' ? this.session.hostId : null;
+  }
+
   get myName(): string {
     return this.session?.name ?? this.name;
   }
@@ -354,6 +382,23 @@ export class Net {
     return flag;
   }
 
+  // Con la cuenta de la familia lista, las salas nuevas van por Firebase. Si no, por PeerJS.
+  private get usesAccount(): boolean {
+    return this.peerFactory !== this.defaultPeerFactory && (this.accountReady?.() ?? true);
+  }
+
+  // Anfitrión de una sala sin cuenta: saca a un jugador de la partida. No puede volver a entrar en ella.
+  kick(id: string): void {
+    const session = this.session;
+    if (!session || session.role !== 'host') return;
+    const link = session.links.get(id);
+    session.kicked.add(id);
+    if (!link) return;
+    if (link.name) session.kicked.add(`n:${link.name}`);
+    this.send(link.connection, { t: 'bye', id: session.peer.id, k: 1 });
+    window.setTimeout(() => this.drop(session, link), 300);
+  }
+
   async host(name: string): Promise<string> {
     // Prepara la partida antes de abrir la conexión: si se hace durante el envío,
     // bloquea el móvil varios segundos y el canal se atasca.
@@ -363,10 +408,12 @@ export class Net {
       console.warn('Preparar partida', error);
     }
     await pause(50);
+    const account = this.usesAccount;
+    const factory = account ? this.peerFactory : this.defaultPeerFactory;
     for (let attempt = 0; attempt < 4; attempt++) {
-      const code = newCode();
+      const code = newCode(account ? FAMILY_CODE_LENGTH : PUBLIC_CODE_LENGTH);
       try {
-        await this.start('host', code, name);
+        await this.start('host', code, name, factory);
         return code;
       } catch (error) {
         if (!(error instanceof CodeInUse) || attempt === 3) throw error;
@@ -377,8 +424,13 @@ export class Net {
 
   async join(code: string, name: string): Promise<void> {
     const clean = code.trim().toUpperCase();
-    if (clean.length !== 4 || normalizeCode(clean) !== clean) {
-      throw new Error('Escribe las cuatro letras del código');
+    if (!validCodeLength(clean) || normalizeCode(clean) !== clean) {
+      throw new Error('Escribe las letras del código');
+    }
+    // 6 letras: sala sin cuenta, solo está en PeerJS.
+    if (clean.length === PUBLIC_CODE_LENGTH) {
+      await this.start('guest', clean, name, this.defaultPeerFactory);
+      return;
     }
     try {
       await this.start('guest', clean, name);
@@ -416,6 +468,7 @@ export class Net {
       const session: Session = {
         peer, role, hostId: id, name: this.name, color: this.colorPref ?? 0, links: new Map(),
         pending: { resolve, reject }, timer: 0, positions: 0, retries: 0,
+        publicRoom: factory === this.defaultPeerFactory, kicked: new Set(),
       };
       this.session = session;
       this.arm(session, CONNECTION_TIMEOUT_MS);
@@ -436,7 +489,7 @@ export class Net {
         // Un invitado que reintenta llega con el mismo id: se cambia la conexión vieja por la nueva.
         const old = session.links.get(connection.peer);
         if (old) this.drop(session, old, true);
-        if (session.links.size >= MAX_GUESTS) this.rejectFullRoom(peer, connection);
+        if (session.links.size >= MAX_GUESTS || session.kicked.has(connection.peer)) this.rejectFullRoom(peer, connection);
         else this.attach(session, connection);
       });
       peer.on('error', (error) => {
@@ -598,7 +651,7 @@ export class Net {
 
     if (message.t === 'bye' && session.role === 'guest' && typeof message.id === 'string') {
       if (message.id === link.connection.peer) {
-        const text = session.pending ? 'La partida está llena' : 'El anfitrión salió de la partida';
+        const text = message.k === 1 ? TEXT_KICKED : session.pending ? 'La partida está llena' : 'El anfitrión salió de la partida';
         this.stop(session, new Error(text));
       } else if (link.active && message.id !== session.peer.id) {
         this.players.remove(message.id);
@@ -632,7 +685,16 @@ export class Net {
         // El color lo decide el anfitrión, salvo en el mundo de la familia (cada uno elige el suyo).
         if (this.colorPref !== null || this.trustColors) link.color = position.c;
         else position.c = link.color;
+        const first = link.name === null;
         link.name = position.name;
+        if (first && session.publicRoom) {
+          // Sala sin cuenta: si ya lo sacaron con ese nombre, fuera. Si no, el anfitrión ve quién ha entrado.
+          if (session.kicked.has(`n:${position.name}`)) {
+            this.kick(position.id);
+            return;
+          }
+          this.onGuestJoin?.(position.id, position.name);
+        }
       }
       this.players.receive(position);
       if (session.role === 'host') this.broadcast(session, position, position.id);
