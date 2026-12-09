@@ -5,60 +5,156 @@
       ".write": false
     },
     "presence": {
-      ".read": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
       "$uid": {
-        ".write": "auth != null && auth.uid == $uid && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
-        ".validate": "!newData.exists() || newData.hasChildren(['nick', 't'])"
+        ".write": "auth != null && auth.uid == $uid && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+        ".validate": "!newData.exists() || newData.hasChildren(['nick', 't'])",
+        "nick": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "room": {
+          ".validate": "newData.isString() && newData.val().length <= 8"
+        },
+        "t": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     },
     "rooms": {
       "$code": {
-        ".read": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
-        ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true && data.child('host/uid').val() == auth.uid",
+        ".read": "auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true && data.child('host/uid').val() == auth.uid",
         ".validate": "$code.matches(/^[A-Z]{4}$/)",
         "host": {
-          ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true && (!data.exists() || data.child('uid').val() == auth.uid)",
-          ".validate": "!newData.exists() || newData.child('uid').val() == auth.uid"
-        },
-        "pos": {
-          "$uid": {
-            ".write": "auth != null && auth.uid == $uid && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true"
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true && (!data.exists() || data.child('uid').val() == auth.uid || (!newData.exists() && data.child('b').isNumber() && data.child('b').val() < now - 10000))",
+          ".validate": "!newData.exists() || newData.child('uid').val() == auth.uid",
+          "uid": {
+            ".validate": "newData.isString()"
+          },
+          "nick": {
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          },
+          "t": {
+            ".validate": "newData.isNumber()"
+          },
+          "b": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
           }
         },
         "sig": {
           "$to": {
             "$from": {
-              ".write": "auth != null && (auth.uid == $from || (auth.uid == $to && !newData.exists())) && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true"
+              ".write": "auth != null && (auth.uid == $from || (auth.uid == $to && !newData.exists())) && auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+              "n": {
+                ".validate": "newData.isString() && newData.val().length <= 16"
+              },
+              "t": {
+                ".validate": "newData.isNumber()"
+              },
+              "offer": {
+                ".validate": "newData.isString() && newData.val().length <= 20000"
+              },
+              "answer": {
+                ".validate": "newData.isString() && newData.val().length <= 20000"
+              },
+              "relay": {
+                ".validate": "newData.isString() && newData.val().length <= 16"
+              },
+              "c": {
+                "$k": {
+                  ".validate": "newData.isString() && newData.val().length <= 2000"
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
             }
           }
         },
         "relay": {
           "$to": {
             "$from": {
-              ".write": "auth != null && auth.uid == $from && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+              ".write": "auth != null && (auth.uid == $from || (auth.uid == $to && !newData.exists())) && auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
               "$msg": {
-                ".write": "auth != null && auth.uid == $to && !newData.exists() && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true"
+                ".write": "auth != null && auth.uid == $to && !newData.exists() && auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+                ".validate": "newData.hasChildren(['n', 'd'])",
+                "n": {
+                  ".validate": "newData.isString() && newData.val().length <= 16"
+                },
+                "d": {
+                  "$i": {
+                    ".validate": "$i.matches(/^[0-9]{1,4}$/) && newData.isString() && newData.val().length <= 200000"
+                  }
+                },
+                "$other": {
+                  ".validate": false
+                }
               }
             }
           }
+        },
+        "$other": {
+          ".validate": false
         }
       }
     },
     "family": {
-      ".read": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
       "members": {
         "$uid": {
-          ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true && auth.uid == $uid",
-          ".validate": "!newData.exists() || newData.hasChildren(['nick', 't'])"
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true && auth.uid == $uid",
+          ".validate": "!newData.exists() || newData.hasChildren(['nick', 't'])",
+          "nick": {
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          },
+          "t": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       },
       "handover": {
-        ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
-        ".validate": "!newData.exists() || newData.child('uid').val() == auth.uid"
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+        ".validate": "!newData.exists() || (newData.child('uid').val() == auth.uid && newData.hasChildren(['uid', 't']))",
+        "uid": {
+          ".validate": "newData.isString()"
+        },
+        "t": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
       },
       "reset": {
-        ".write": "auth != null && auth.token.email_verified == true && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
-        ".validate": "newData.hasChildren(['epoch', 'by', 'kind', 't'])"
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.firebase.sign_in_provider == 'google.com' && root.child('allowed').child(auth.token.email.toLowerCase().replace('.', ',')).val() == true",
+        ".validate": "newData.hasChildren(['epoch', 'by', 'kind', 't'])",
+        "epoch": {
+          ".validate": "newData.isNumber()"
+        },
+        "by": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "kind": {
+          ".validate": "newData.val() == 'reset' || newData.val() == 'restore' || newData.val() == 'upload'"
+        },
+        "t": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "$other": {
+        ".validate": false
       }
     }
   }

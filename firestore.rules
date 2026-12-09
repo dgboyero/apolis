@@ -1,13 +1,32 @@
 rules_version = '2';
 // Apolis: solo las cuentas de la familia (lista allowed, la rellena papá en la consola).
 // Ningún correo escrito aquí.
+// Rama seguridad (2026-12-08): esquema y tamaños en el mundo de la familia, configuración de solo lectura,
+// copias que no se pueden reescribir y solo cuentas de Google. Pruebas: npm run test:rules (emuladores).
 service cloud.firestore {
   match /databases/{database}/documents {
     function allowed() {
       return request.auth != null
         && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
         && exists(/databases/$(database)/documents/allowed/$(request.auth.token.email.lower()));
     }
+    function shortText(v, n) {
+      return v is string && v.size() <= n;
+    }
+    function isInt(v) {
+      return v is int;
+    }
+    // Trozo de una partida comprimida (900 KB como mucho, ver PART_BYTES).
+    function validPart() {
+      return request.resource.data.keys().hasOnly(['b'])
+        && request.resource.data.b is bytes
+        && request.resource.data.b.size() <= 900000;
+    }
+    function validPartId(i) {
+      return i.matches('^[0-9]{1,2}$');
+    }
+
     // Perfil y mundos de cada jugador: solo su dueño.
     match /users/{uid}/{document=**} {
       allow read, write: if allowed() && request.auth.uid == uid;
@@ -16,15 +35,62 @@ service cloud.firestore {
     match /codes/{code} {
       allow read: if allowed();
       allow create: if allowed() && request.resource.data.uid == request.auth.uid
-        && code.matches('^[A-Z]{6}$') && request.resource.data.keys().hasOnly(['uid', 'nick', 't']);
+        && code.matches('^[A-Z]{6}$') && request.resource.data.keys().hasOnly(['uid', 'nick', 't'])
+        && shortText(request.resource.data.nick, 64);
       allow update: if allowed() && resource.data.uid == request.auth.uid
-        && request.resource.data.uid == request.auth.uid && request.resource.data.keys().hasOnly(['uid', 'nick', 't']);
+        && request.resource.data.uid == request.auth.uid && request.resource.data.keys().hasOnly(['uid', 'nick', 't'])
+        && shortText(request.resource.data.nick, 64);
       allow delete: if allowed() && resource.data.uid == request.auth.uid;
     }
-    // Mundo de la familia (v0.8.5): mundo compartido, copias y lo que haga falta, para cualquiera de la familia.
-    match /families/familia/{document=**} {
-      allow read, write: if allowed();
+
+    // Mundo de la familia (v0.8.5). Lo escribe el anfitrión de turno, que puede ser cualquiera de la familia.
+    match /families/familia {
+      // Configuración (clave de Mi barrio, nombre del cole): se lee con cuenta permitida y solo se cambia en la consola.
+      match /config/{doc} {
+        allow read: if allowed();
+        allow write: if false;
+      }
+      // Mundo compartido: época y rev solo avanzan de uno en uno (nadie vuelve atrás el mundo sin dejar copia).
+      match /world/main {
+        allow read: if allowed();
+        allow create, update: if allowed()
+          && request.resource.data.keys().hasOnly(['v', 'epoch', 'seed', 'updatedAt', 'parts', 'size', 'by', 'rev'])
+          && isInt(request.resource.data.epoch) && isInt(request.resource.data.seed)
+          && isInt(request.resource.data.parts) && request.resource.data.parts >= 1 && request.resource.data.parts <= 20
+          && isInt(request.resource.data.size) && request.resource.data.size >= 0
+          && request.resource.data.size <= request.resource.data.parts * 900000
+          && shortText(request.resource.data.by, 64)
+          && isInt(request.resource.data.rev)
+          && (resource == null
+            || (request.resource.data.rev == resource.data.get('rev', 0) + 1
+              && (request.resource.data.epoch == resource.data.epoch || request.resource.data.epoch == resource.data.epoch + 1)));
+        allow delete: if false;
+        match /parts/{i} {
+          allow read: if allowed();
+          allow create, update: if allowed() && validPartId(i) && validPart();
+          allow delete: if allowed() && validPartId(i);
+        }
+      }
+      // Copias (las 10 últimas): se crean y se borran (limpieza), nunca se reescriben.
+      match /backups/{id} {
+        allow read: if allowed();
+        allow create: if allowed() && id.matches('^[0-9]{15}-[A-Za-z0-9_-]{1,6}$')
+          && request.resource.data.keys().hasOnly(['t', 'kind', 'by', 'epoch', 'seed', 'parts', 'size'])
+          && request.resource.data.kind in ['auto', 'reset', 'restore', 'upload']
+          && shortText(request.resource.data.by, 64)
+          && isInt(request.resource.data.parts) && request.resource.data.parts >= 1 && request.resource.data.parts <= 20
+          && isInt(request.resource.data.size) && request.resource.data.size <= request.resource.data.parts * 900000;
+        allow update: if false;
+        allow delete: if allowed();
+        match /parts/{i} {
+          allow read: if allowed();
+          allow create: if allowed() && validPartId(i) && validPart();
+          allow update: if false;
+          allow delete: if allowed();
+        }
+      }
     }
+
     // La lista de permitidos solo se toca desde la consola.
     match /allowed/{email} {
       allow read, write: if false;
