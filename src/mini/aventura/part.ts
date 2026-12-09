@@ -59,10 +59,17 @@ export function mountAventura(minis: Minis): void {
   });
 
   // Con amigos: cuando uno gana a un guardián, los demás lo ven y ganan un premio de equipo.
-  api.net.on('aventura', (_from, d) => {
+  // Seguridad: el premio de equipo se da una vez por amigo y aventura cada 10 minutos (no por cada mensaje).
+  const rewarded = new Map<string, number>();
+  api.net.on('aventura', (from, d) => {
     const adv = isAdventure(d.adv) ? ADVENTURES[d.adv] : null;
     const name = typeof d.name === 'string' ? d.name.slice(0, 20) : 'Tu amigo';
     if (!adv) return;
+    const key = `${from}:${String(d.adv)}`;
+    const now = performance.now();
+    if (now - (rewarded.get(key) ?? -Infinity) < 10 * 60 * 1000) return;
+    if (rewarded.size > 100) rewarded.clear();
+    rewarded.set(key, now);
     api.coins(3);
     api.say(`${name} ha superado ${adv.title}. ¡3 monedas para el equipo!`);
   });

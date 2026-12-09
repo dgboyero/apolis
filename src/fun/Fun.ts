@@ -13,6 +13,16 @@ import { Races } from './Races';
 import { Ride } from './Ride';
 import { RIDE_LEVEL, SKILLS } from './Mounts';
 
+// Tamaño máximo (texto JSON) de un mensaje de diversión que se acepta y se reenvía.
+const MAX_FUN_BYTES = 16000;
+function messageSize(message: unknown): number {
+  try {
+    return JSON.stringify(message)?.length ?? 0;
+  } catch {
+    return Infinity;
+  }
+}
+
 // Pestaña del panel de diversión (botón 🎉): cada módulo pone la suya.
 export interface FunTab {
   id: string;
@@ -312,6 +322,12 @@ export class Fun {
 
   receive(message: GameMessage, from: string): void {
     const net = this.deps.net;
+    // Seguridad: mensajes enormes fuera (el anfitrión los multiplicaría a todos).
+    if (messageSize(message) > MAX_FUN_BYTES) return;
+    // Mensajes que solo manda el anfitrión (estado del gigante, victoria, museo). Un invitado no puede mandarlos
+    // ni al anfitrión ni, reenviados por él, a los demás (los reenviados llevan id).
+    const hostOnly = message.gb === 's' || message.gb === 'ev' || message.gb === 'win' || message.mus === 'set';
+    if (hostOnly && (net.isHost || typeof message.id === 'string')) return;
     // El anfitrión pone quién lo manda y lo reenvía a los demás invitados.
     const id = net.isHost ? from : typeof message.id === 'string' ? message.id : from;
     if (net.isHost) {

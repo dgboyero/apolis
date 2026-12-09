@@ -100,6 +100,9 @@ export async function play(api: MiniApi, arg?: string): Promise<void> {
   let set: SharedQuestion[] = [];
   const offNet = api.net.on('concurso', (_f, d) => {
     if (d.t !== 'score' || d.gid !== gid || typeof d.pid !== 'string' || d.pid === PID) return;
+    // Seguridad: claves raras fuera y como mucho 4 amigos en el marcador.
+    if (d.pid.length > 40 || d.pid === '__proto__' || d.pid === 'constructor') return;
+    if (!Object.prototype.hasOwnProperty.call(st.others, d.pid) && Object.keys(st.others).length >= 4) return;
     st.others[d.pid] = { name: String(d.name ?? 'Amigo').slice(0, 16), points: Number(d.points) || 0, i: Number(d.i) || 0, done: !!d.done };
   });
   const sendScore = (done: boolean) => {

@@ -132,11 +132,17 @@ export class HideAndSeek implements HideGame {
         else this.checkAllCaught();
       }
     }
+    // Seguridad: lista de jugadores de la red solo con entradas válidas y nombres cortos.
+    const cleanPlayers = (raw: unknown): Player[] => (Array.isArray(raw) ? raw : [])
+      .filter((p): p is Player => !!p && typeof p === 'object' && typeof (p as Player).pid === 'string')
+      .slice(0, 4)
+      .map((p) => ({ ...p, pid: p.pid.slice(0, 40), name: String(p.name ?? 'Amigo').slice(0, 16) }));
     if (d.t === 'lobby' && Array.isArray(d.players)) {
-      this.players = (d.players as Player[]).filter((p) => typeof p.pid === 'string').slice(0, 4);
+      this.players = cleanPlayers(d.players);
       if (!this.isLead && !this.players.some((p) => p.pid === PID)) this.close('La partida está llena');
     } else if (d.t === 'start' && !this.isLead) {
-      this.players = (d.players as Player[]).slice(0, 4);
+      if (![d.x, d.y, d.z].every((n) => Number.isFinite(Number(n)))) return;
+      this.players = cleanPlayers(d.players);
       if (!this.players.some((p) => p.pid === PID)) { this.close(); return; }
       this.center.set(Number(d.x), Number(d.y), Number(d.z));
       this.buildPosts();
@@ -150,6 +156,8 @@ export class HideAndSeek implements HideGame {
       this.deadline = this.now() + (Number(d.dur) || 0);
       this.enter(d.phase as Phase);
     } else if (d.t === 'pos' && typeof d.pid === 'string') {
+      // Solo jugadores de la partida y posiciones con números de verdad.
+      if (!this.players.some((p) => p.pid === d.pid) || ![d.x, d.y, d.z].every((n) => Number.isFinite(Number(n)))) return;
       this.pos.set(d.pid, { x: Number(d.x), y: Number(d.y), z: Number(d.z), t: this.now() });
     }
   }

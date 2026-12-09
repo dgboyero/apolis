@@ -82,6 +82,8 @@ const toastQueue: Array<{ icon: string; text: string }> = [];
 
 // Aviso grande y alegre (pegatina nueva, estrella, nivel). Se encadenan sin pisarse.
 export function funToast(icon: string, text: string): void {
+  // Como mucho 6 en cola: si llegan muchos seguidos (por la red), los de más se pierden.
+  if (toastQueue.length >= 6) return;
   toastQueue.push({ icon, text });
   if (toastQueue.length === 1) showNextToast();
 }

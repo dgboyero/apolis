@@ -61,6 +61,8 @@ export class Festivals {
   private hunt: WorldHunt | null = null;
   private session: { g: GameId; s: number; team: 0 | 1 | null; coop: boolean } | null = null;
   private readonly remotes = new Map<string, Remote>();
+  // Seguridad: cuántos mensajes de cada tipo y jugador se han aceptado en la ventana de tiempo actual.
+  private readonly netHits = new Map<string, { n: number; until: number }>();
   private invite: { g: GameId; s: number; from: string; team: 0 | 1 | null; until: number } | null = null;
   private tree = { ed: -1, n: 0 };
   private checkTimer = 0;
@@ -493,17 +495,39 @@ export class Festivals {
     if (fam && r.medal >= 2) fam.advise(pool[Math.floor(Math.random() * pool.length)], Math.random() < 0.5 ? 'David' : 'Juncal', true);
   }
 
+  // Seguridad: true si aún caben mensajes de esta clave (como mucho max cada ms milisegundos).
+  private netLimit(key: string, max: number, ms: number): boolean {
+    const now = performance.now();
+    let hit = this.netHits.get(key);
+    if (!hit || now >= hit.until) {
+      if (this.netHits.size > 200) this.netHits.clear();
+      hit = { n: 0, until: now + ms };
+      this.netHits.set(key, hit);
+    }
+    hit.n++;
+    return hit.n <= max;
+  }
+
   private receive(id: string, m: GameMessage): void {
     const msg = m as unknown as Record<string, unknown>;
     if (msg.t !== 'funx' || typeof msg.fest !== 'string') return;
     const kind = msg.fest;
-    const g = typeof msg.g === 'string' ? msg.g : '';
-    const s = typeof msg.s === 'number' ? msg.s : 0;
+    const g = typeof msg.g === 'string' ? msg.g.slice(0, 20) : '';
+    const s = typeof msg.s === 'number' && Number.isFinite(msg.s) ? msg.s : 0;
     if (kind === 'lv') {
+      // Seguridad: como mucho 8 jugadores apuntados (los de la partida).
+      if (!this.remotes.has(id) && this.remotes.size >= 8) {
+        const now = performance.now();
+        for (const [k, r] of this.remotes) if (now - r.at > 30000) this.remotes.delete(k);
+        if (this.remotes.size >= 8) return;
+      }
       const tm = msg.tm === 0 || msg.tm === 1 ? msg.tm : null;
-      this.remotes.set(id, { g, s, at: performance.now(), name: String(msg.n ?? 'Amigo').slice(0, 16), live: Math.max(0, Number(msg.v) || 0), team: tm, done: !!msg.d });
+      const v = Number(msg.v);
+      this.remotes.set(id, { g, s, at: performance.now(), name: String(msg.n ?? 'Amigo').slice(0, 16), live: Number.isFinite(v) ? Math.max(0, Math.min(1e6, v)) : 0, team: tm, done: !!msg.d });
     } else if (kind === 'inv') {
-      if (!(g in GAME_TITLES)) return;
+      if (!Object.prototype.hasOwnProperty.call(GAME_TITLES, g)) return;
+      // Una invitación por jugador cada 10 s como mucho.
+      if (!this.netLimit(`inv:${id}`, 1, 10000)) return;
       const name = String(msg.n ?? 'Tu amigo').slice(0, 16);
       this.invite = { g: g as GameId, s, from: name, team: null, until: performance.now() + 30000 };
       const t = FEST_TEXTS[this.info().fest].games[g];
@@ -518,8 +542,10 @@ export class Festivals {
       const me = this.deps.fun.deps.net.myName;
       if (msg.to !== me) return;
       const item = msg.item;
-      const ok = (typeof item === 'string' && item.length < 40 && item !== 'coins') || (typeof item === 'number' && Number.isInteger(item) && item > 0 && item < 512);
-      if (!ok) return;
+      const ok = (typeof item === 'string' && /^[\w:.-]{1,39}$/.test(item) && item !== 'coins' && item !== '__proto__')
+        || (typeof item === 'number' && Number.isInteger(item) && item > 0 && item < 512);
+      // Seguridad: como mucho 3 regalos por jugador y minuto (un regalo de la fiesta es uno cada vez).
+      if (!ok || !this.netLimit(`gift:${id}`, 3, 60000)) return;
       this.ctx.inventory.add(item as InventoryItem, 1);
       funToast('🎁', `${String(msg.from ?? 'Un amigo').slice(0, 16)} te ha regalado ${itemName(item as InventoryItem)}`);
       this.deps.play('gift');
