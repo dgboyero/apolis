@@ -3,7 +3,7 @@ import type { Fun } from '../fun/Fun';
 import type { GameMessage } from '../net/Net';
 import type { Family } from '../village/Family';
 import type { InventoryItem } from '../ui/Inventory';
-import { itemName } from '../economy/Items';
+import { isKnownItem, itemName } from '../economy/Items';
 import { addContextButton } from '../ui/ContextActions';
 import { VILLAGE_ORIGIN_X, VILLAGE_ORIGIN_Z, VILLAGE_Y } from '../village/Village';
 import { profile, saveProfile } from '../fun/FunState';
@@ -541,11 +541,10 @@ export class Festivals {
     } else if (kind === 'gift') {
       const me = this.deps.fun.deps.net.myName;
       if (msg.to !== me) return;
-      const item = msg.item;
-      const ok = (typeof item === 'string' && /^[\w:.-]{1,39}$/.test(item) && item !== 'coins' && item !== '__proto__')
-        || (typeof item === 'number' && Number.isInteger(item) && item > 0 && item < 512);
-      // Seguridad: como mucho 3 regalos por jugador y minuto (un regalo de la fiesta es uno cada vez).
-      if (!ok || !this.netLimit(`gift:${id}`, 3, 60000)) return;
+      // Seguridad: como mucho 3 regalos por jugador y minuto (un regalo de la fiesta es uno cada vez). Solo objetos
+      // que existen en el juego: lo que no esté en el catálogo llega como una manzana (no entra nada inventado).
+      if (!this.netLimit(`gift:${id}`, 3, 60000)) return;
+      const item: InventoryItem = isKnownItem(msg.item) ? msg.item : 'apple';
       this.ctx.inventory.add(item as InventoryItem, 1);
       funToast('🎁', `${String(msg.from ?? 'Un amigo').slice(0, 16)} te ha regalado ${itemName(item as InventoryItem)}`);
       this.deps.play('gift');

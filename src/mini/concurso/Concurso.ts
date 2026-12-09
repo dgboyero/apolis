@@ -98,12 +98,16 @@ export async function play(api: MiniApi, arg?: string): Promise<void> {
   // Con amigos: mismas preguntas y marcador.
   let gid = '';
   let set: SharedQuestion[] = [];
-  const offNet = api.net.on('concurso', (_f, d) => {
+  const offNet = api.net.on('concurso', (from, d) => {
     if (d.t !== 'score' || d.gid !== gid || typeof d.pid !== 'string' || d.pid === PID) return;
-    // Seguridad: claves raras fuera y como mucho 4 amigos en el marcador.
-    if (d.pid.length > 40 || d.pid === '__proto__' || d.pid === 'constructor') return;
-    if (!Object.prototype.hasOwnProperty.call(st.others, d.pid) && Object.keys(st.others).length >= 4) return;
-    st.others[d.pid] = { name: String(d.name ?? 'Amigo').slice(0, 16), points: Number(d.points) || 0, i: Number(d.i) || 0, done: !!d.done };
+    // Seguridad: cada jugador ocupa una sola plaza, la de su conexión (from lo pone el anfitrión, no el que manda),
+    // como mucho 4 amigos y puntos acotados. Los premios de cada uno salen de sus propias respuestas.
+    if (!from || from.length > 128) return;
+    const key = `p:${from}`;
+    if (!Object.prototype.hasOwnProperty.call(st.others, key) && Object.keys(st.others).length >= 4) return;
+    const int = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, Math.floor(v))) : 0);
+    const name = typeof d.name === 'string' ? d.name.slice(0, 16) : 'Amigo';
+    st.others[key] = { name, points: int(d.points, 1000), i: int(d.i, 10), done: d.done === true };
   });
   const sendScore = (done: boolean) => {
     if (st.mode === 'friends') api.net.send('concurso', { t: 'score', gid, pid: PID, name: api.net.myName(), points: st.points, i: st.i, done });

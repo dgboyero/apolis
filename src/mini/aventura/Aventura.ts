@@ -285,7 +285,8 @@ export async function play(api: MiniApi, arg?: string): Promise<void> {
     wonAny = true;
     api.sound('coin');
     say(`¡Premio! ${line}. El portal se ha abierto ▶`);
-    if (api.net.active) api.net.send('aventura', { name: api.playerName(), adv: adv.id });
+    // El anfitrión confirma él mismo su premio de equipo. Un invitado solo avisa al anfitrión (ver part.ts).
+    if (api.net.active) api.net.send('aventura', api.net.host ? { ok: 1, name: api.playerName(), adv: adv.id, w: 'host' } : { name: api.playerName(), adv: adv.id });
     render();
   }
 

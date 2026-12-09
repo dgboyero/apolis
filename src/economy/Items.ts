@@ -1,6 +1,6 @@
 import type { GameContext } from '../game/GameContext';
 import type { Inventory, InventoryItem } from '../ui/Inventory';
-import { BLOCKS, type Block } from '../world/blocks';
+import { BLOCKS, Block } from '../world/blocks';
 import { EXTRA_ITEMS, splitQuality, STARS } from '../granja/items';
 import { MUSEUM_ITEMS } from '../museum/pieces';
 
@@ -57,6 +57,12 @@ const catalog = new Map<string, ItemInfo>([...ITEMS, ...EXTRA_ITEMS, ...MUSEUM_I
 
 export function isKnownBlock(value: number): value is Block {
   return Number.isInteger(value) && Object.prototype.hasOwnProperty.call(BLOCKS, value);
+}
+
+// Objeto que existe en el juego (catálogo de objetos o bloque). Para lo que llega por red de otro jugador.
+export function isKnownItem(item: unknown): item is InventoryItem {
+  if (typeof item === 'number') return isKnownBlock(item) && item !== Block.Air;
+  return typeof item === 'string' && item !== 'coins' && catalog.has(splitQuality(item).base);
 }
 
 export function itemName(item: InventoryItem): string {

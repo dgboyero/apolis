@@ -165,7 +165,7 @@ export class TreasureHunt {
     if (net.isHost) {
       if ((message.a === 'sync' || message.a === 'ask') && this.target) this.send(this.startMessage(), from);
       else if (message.a === 'ask') this.start(this.players?.positionOf(from) ?? undefined);
-      else if (message.a === 'found' && this.target) this.otherWon(from);
+      else if (message.a === 'found' && this.target && this.guestNear(from)) this.otherWon(from);
       return;
     }
     if (!net.isGuest) return;
@@ -186,6 +186,15 @@ export class TreasureHunt {
       this.end();
       this.ctx.say('Búsqueda terminada');
     }
+  }
+
+  // Seguridad: el anfitrión solo da el tesoro a un invitado que esté cerca del cofre (posición que le llega por red,
+  // con margen por el retraso). Si no, el aviso no vale y la búsqueda sigue.
+  private guestNear(from: string): boolean {
+    const t = this.target!;
+    const where = this.players?.positionOf(from);
+    if (!where) return false;
+    return Math.hypot(where.x - (t.x + 0.5), where.z - (t.z + 0.5)) < 8 && Math.abs(where.y - (t.y + 0.5)) < 8;
   }
 
   // Anfitrión: un invitado ha llegado primero al cofre.

@@ -18,6 +18,8 @@ const FIELDS = 8;
 const MAX_PENDING = 300;
 // Diferencia de hora (en minutos de juego) a partir de la cual el invitado se pone en hora.
 const TIME_TOLERANCE = 3;
+// Seguridad: un invitado solo toca cofres que existen y que tiene cerca (con margen por el retraso de la red).
+const CHEST_REACH = 10;
 
 export interface SyncParts {
   ctx: GameContext;
@@ -217,12 +219,22 @@ export class EntitySync {
       case 'chest': {
         const { k, i, d } = message;
         if (typeof k !== 'string' || (typeof i !== 'string' && typeof i !== 'number') || !isNumber(d)) return;
+        if (!this.chestNear(parts, k, from)) return;
         const stacks = parts.chests.applyDelta(k, i as never, d);
         // Todos (también quien lo cambió) reciben el contenido bueno del anfitrión.
         if (stacks) this.net.sendGame({ t: 'chest', k, s: stacks });
         return;
       }
     }
+  }
+
+  // El cofre existe en el mundo del anfitrión y el invitado que lo cambia está a menos de CHEST_REACH bloques.
+  private chestNear(parts: SyncParts, key: string, from: string): boolean {
+    const p = key.split(',').map(Number);
+    if (p.length !== 3 || !p.every(Number.isSafeInteger) || !parts.chests.exists([p[0], p[1], p[2]])) return false;
+    const where = from ? this.players.positionOf(from) : null;
+    if (!where) return false;
+    return Math.hypot(where.x - (p[0] + 0.5), where.y - p[1], where.z - (p[2] + 0.5)) <= CHEST_REACH;
   }
 
   private givePrize(parts: SyncParts, items: unknown, text: unknown): void {

@@ -18,6 +18,10 @@ interface Placed {
 }
 
 const MAX_PLACED = 300;
+// Seguridad: muebles que puede tener puestos un invitado en el mundo del anfitrión en cada partida (el anfitrión
+// no ve la mochila del invitado) y distancia a la que los puede poner.
+const MAX_GUEST_PLACED = 20;
+const GUEST_REACH = 6;
 const box = new THREE.BoxGeometry(1, 1, 1);
 const mats = new Map<number, THREE.Material>();
 function mat(color: number, glow = false): THREE.Material {
@@ -157,6 +161,8 @@ export class Furniture {
   private readonly rotateBtn: HTMLButtonElement;
   private target: Placed | null = null;
   private scanTimer = 0;
+  // Anfitrión: muebles puestos por cada invitado en esta partida.
+  private readonly byGuest = new Map<string, Set<string>>();
 
   constructor(private readonly fun: Fun) {
     fun.ctx.scene.add(this.group);
@@ -170,6 +176,7 @@ export class Furniture {
     addContextButton(fun.ctx.hud, this.removeBtn);
     fun.worldHooks.add((data) => this.load(data.furniture));
     fun.worldSavers.add((out) => (out.furniture = this.placed));
+    fun.hostChecks.add((from, m) => this.allowGuest(from, m as Record<string, unknown>));
     fun.incoming.add((_id, m) => {
       if (m.t === 'funx' && m.furn) this.receive(m as Record<string, unknown>);
     });
@@ -277,6 +284,25 @@ export class Furniture {
     this.fun.sendEvent({ t: 'funx', furn: 'del', k: p.k });
     funSound('eat');
     this.target = null;
+  }
+
+  // Anfitrión: un invitado solo pone muebles del catálogo, cerca de él, con tope, y solo gira o guarda los que hay.
+  private allowGuest(from: string, m: Record<string, unknown>): boolean {
+    if (m.t !== 'funx' || m.furn === undefined) return true;
+    if (m.furn === 'add') {
+      const p = clean(m.f);
+      if (!p || this.meshes.has(p.k) || this.placed.length >= MAX_PLACED) return false;
+      const mine = this.byGuest.get(from) ?? new Set<string>();
+      for (const k of mine) if (!this.meshes.has(k)) mine.delete(k);
+      if (mine.size >= MAX_GUEST_PLACED) return false;
+      const where = this.fun.deps.remotePlayers.positionOf(from);
+      if (!where || Math.hypot(where.x - (p.x + 0.5), where.z - (p.z + 0.5)) > GUEST_REACH || Math.abs(where.y - p.y) > 4) return false;
+      mine.add(p.k);
+      this.byGuest.set(from, mine);
+      return true;
+    }
+    if (m.furn === 'del' || m.furn === 'rot') return typeof m.k === 'string' && this.meshes.has(m.k);
+    return false;
   }
 
   private receive(m: Record<string, unknown>): void {

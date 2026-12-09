@@ -58,20 +58,32 @@ export function mountAventura(minis: Minis): void {
     if (adv && typeof dim === 'number') target = { adv, kind: 'dim', dim, x: p.x, z: p.z };
   });
 
-  // Con amigos: cuando uno gana a un guardián, los demás lo ven y ganan un premio de equipo.
-  // Seguridad: el premio de equipo se da una vez por amigo y aventura cada 10 minutos (no por cada mensaje).
+  // Con amigos: cuando uno gana a un guardián, los demás ganan un premio de equipo.
+  // Seguridad: el premio lo decide el anfitrión. Un invitado solo avisa al anfitrión, que lo acepta una vez por
+  // aventura cada 10 minutos y lo confirma a todos (ok). Los invitados solo dan monedas con la confirmación
+  // que manda el anfitrión, nunca con el aviso de otro invitado.
   const rewarded = new Map<string, number>();
+  const team = (name: string, title: string) => {
+    api.coins(3);
+    api.say(`${name} ha superado ${title}. ¡3 monedas para el equipo!`);
+  };
   api.net.on('aventura', (from, d) => {
     const adv = isAdventure(d.adv) ? ADVENTURES[d.adv] : null;
-    const name = typeof d.name === 'string' ? d.name.slice(0, 20) : 'Tu amigo';
     if (!adv) return;
-    const key = `${from}:${String(d.adv)}`;
-    const now = performance.now();
-    if (now - (rewarded.get(key) ?? -Infinity) < 10 * 60 * 1000) return;
-    if (rewarded.size > 100) rewarded.clear();
-    rewarded.set(key, now);
-    api.coins(3);
-    api.say(`${name} ha superado ${adv.title}. ¡3 monedas para el equipo!`);
+    if (api.net.host) {
+      // Anfitrión: aviso de un invitado (las confirmaciones solo las manda él).
+      if (d.ok) return;
+      const now = performance.now();
+      const key = String(d.adv);
+      if (now - (rewarded.get(key) ?? -Infinity) < 10 * 60 * 1000) return;
+      rewarded.set(key, now);
+      const name = api.net.peers().find((p) => p.id === from)?.name ?? 'Tu amigo';
+      api.net.send('aventura', { ok: 1, adv: adv.id, name, w: from });
+      team(name, adv.title);
+      return;
+    }
+    if (d.ok !== 1 || !api.net.fromHost(from) || d.w === api.net.selfId()) return;
+    team(typeof d.name === 'string' ? d.name.slice(0, 20) : 'Tu amigo', adv.title);
   });
 
   minis.addPart({

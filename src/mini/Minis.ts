@@ -19,6 +19,9 @@ export interface MiniNet {
   peers(): Array<{ id: string; name: string }>; // los demás jugadores conectados
   send(kind: string, data: Record<string, unknown>): void; // a todos (el anfitrión reparte)
   on(kind: string, fn: (from: string, data: Record<string, unknown>) => void): () => void;
+  // Verdadero si el mensaje lo mandó el anfitrión (no un invitado reenviado por él). En el anfitrión, siempre false.
+  fromHost(from: string): boolean;
+  selfId(): string; // id propio tal y como lo ven los demás
 }
 
 export interface MiniApi {
@@ -81,6 +84,8 @@ export class Minis {
       myName: () => deps.playerName(),
       peers: () => deps.remotePlayers.list().map((p) => ({ id: p.id, name: p.name })),
       send: (kind, data) => fun.sendEvent({ t: 'funx', mini: kind, d: data }),
+      fromHost: (from) => net.isGuest && !!from && from === net.hostPeerId,
+      selfId: () => net.myPeerId ?? '',
       on: (kind, fn) => {
         let set = this.listeners.get(kind);
         if (!set) this.listeners.set(kind, (set = new Set()));

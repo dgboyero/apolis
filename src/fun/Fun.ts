@@ -68,6 +68,8 @@ export class Fun {
   // Datos extra que viajan con el multijugador (ropa del jugador).
   readonly outgoing: Record<string, unknown> = {};
   readonly incoming = new Set<(id: string, message: GameMessage) => void>();
+  // Anfitrión: comprobaciones antes de aceptar y reenviar un mensaje de un invitado (false lo descarta).
+  readonly hostChecks = new Set<(from: string, message: GameMessage) => boolean>();
   readonly tickers = new Set<(dt: number) => void>();
 
   constructor(readonly ctx: GameContext, readonly deps: FunDeps) {
@@ -331,6 +333,7 @@ export class Fun {
     // El anfitrión pone quién lo manda y lo reenvía a los demás invitados.
     const id = net.isHost ? from : typeof message.id === 'string' ? message.id : from;
     if (net.isHost) {
+      for (const check of this.hostChecks) if (!check(from, message)) return;
       for (const guest of net.guestIds) if (guest !== from) net.sendGame({ ...message, id }, guest);
     }
     const owner = this.deps.remotePlayers.nameOf(id) ?? 'tu amigo';
