@@ -155,6 +155,7 @@ export class Online {
   private blocked = false;
   private room: string | null = null;
   private busy: Promise<void> | null = null;
+  private adminCheck: Promise<boolean> | null = null;
   // Verdadero cuando ya se miró la nube tras entrar (el mundo de la familia espera a esto).
   settled = false;
   onSettled: (() => void) | null = null;
@@ -211,6 +212,19 @@ export class Online {
     return typeof value === 'string' && value.trim() ? value.trim().slice(0, 40) : null;
   }
 
+  // Administrador (papá): su correo está en admins/ (lo rellena él en la consola). Solo un administrador puede
+  // reiniciar, recuperar o subir el mundo de la familia y borrar copias (lo exigen también las reglas).
+  isAdmin(): Promise<boolean> {
+    const email = this.user?.email;
+    if (!email || this.state.phase !== 'in') return Promise.resolve(false);
+    this.adminCheck ??= getDoc(doc(this.fs, 'admins', email.toLowerCase())).then((snap) => snap.exists()).catch(() => {
+      // Sin red no se guarda la respuesta: se vuelve a mirar la próxima vez.
+      this.adminCheck = null;
+      return false;
+    });
+    return this.adminCheck;
+  }
+
   async signIn(): Promise<void> {
     const fake = params.get('fakeuser');
     if (EMU && fake) {
@@ -238,6 +252,7 @@ export class Online {
     this.unsubPresence?.();
     this.unsubPresence = null;
     this.user = user;
+    this.adminCheck = null;
     this.settled = false;
     this.ready = false;
     this.blocked = false;

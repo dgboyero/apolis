@@ -25,6 +25,14 @@ const RELAY_SLOW_MS = 250;
 const RELAY_SAME_MS = 2000;
 // Mensajes que se pueden quitar del lote si llega otro más nuevo con la misma clave (tipo y de quién o de qué).
 const LATEST_ONLY = new Set(['pos', 'mobs', 'time', 'fun']);
+// Seguridad: topes antes de leer lo que escribe otro (las reglas de la base de datos tienen los mismos).
+// Candidatos ICE por conexión (c/0 a c/29), mensajes por lote del relé, largo de un mensaje y de un candidato.
+const MAX_CANDIDATES = 30;
+const MAX_BATCH = 1000;
+const MAX_MESSAGE_CHARS = 200_000;
+const MAX_CANDIDATE_CHARS = 2000;
+// Conexiones a la vez en el anfitrión (4 jugadores, con margen para reintentos).
+const MAX_CONNS = 8;
 
 // Clave de un mensaje de estado: el nuevo sustituye al viejo con la misma clave. null si es un evento.
 function stateKey(data: unknown): string | null {
@@ -133,6 +141,7 @@ export class FireConn extends Emitter implements ConnLike {
   private channel: RTCDataChannel | null = null;
   private subs: Unsubscribe[] = [];
   private seenCandidates = new Set<string>();
+  private candidates = 0;
   private outbox: Array<{ k: string | null; s: string }> = [];
   private lastFlush = 0;
   private readonly lastSent = new Map<string, { s: string; t: number }>();
@@ -247,10 +256,11 @@ export class FireConn extends Emitter implements ConnLike {
         await update(this.mySig, { answer: answer.sdp });
       }
     }
-    if (this.pc && sig.c) {
+    if (this.pc && sig.c && typeof sig.c === 'object') {
       for (const [key, text] of Object.entries(sig.c)) {
-        if (this.seenCandidates.has(key)) continue;
+        if (this.seenCandidates.has(key) || this.seenCandidates.size >= MAX_CANDIDATES) continue;
         this.seenCandidates.add(key);
+        if (typeof text !== 'string' || text.length > MAX_CANDIDATE_CHARS) continue;
         try {
           await this.pc.addIceCandidate(JSON.parse(text) as RTCIceCandidateInit);
         } catch {
@@ -264,8 +274,9 @@ export class FireConn extends Emitter implements ConnLike {
     const pc = new RTCPeerConnection({ iceServers: this.owner.options.iceServers });
     this.pc = pc;
     pc.onicecandidate = (e) => {
-      if (!e.candidate || this.closed || this.relay) return;
-      void push(child(this.mySig, 'c'), JSON.stringify(e.candidate.toJSON())).catch(() => {});
+      if (!e.candidate || this.closed || this.relay || this.candidates >= MAX_CANDIDATES) return;
+      // Ranuras numeradas (c/0, c/1...): las reglas admiten como mucho 30 y así nadie llena la sala.
+      void set(child(this.mySig, `c/${this.candidates++}`), JSON.stringify(e.candidate.toJSON())).catch(() => {});
     };
   }
 
@@ -291,6 +302,8 @@ export class FireConn extends Emitter implements ConnLike {
   }
 
   private receive(text: string): void {
+    // Seguridad: nada enorme llega a JSON.parse (el trozo del mundo de 64 KB en base64 cabe de sobra).
+    if (text.length > MAX_MESSAGE_CHARS) return;
     let data: unknown;
     try {
       data = decodeMessage(text);
@@ -319,7 +332,8 @@ export class FireConn extends Emitter implements ConnLike {
       seen.add(snap.key);
       const batch = snap.val() as { n?: string; d?: string[] } | null;
       void remove(snap.ref).catch(() => {});
-      if (!batch || !Array.isArray(batch.d)) return;
+      if (!batch || !Array.isArray(batch.d) || batch.d.length > MAX_BATCH) return;
+      if (seen.size > 5000) seen.clear();
       relayStats.batchesIn++;
       for (const text of batch.d) if (typeof text === 'string') relayStats.in += text.length + 3;
       if (batch.n !== this.nonce || this.closed) return;
@@ -335,9 +349,9 @@ export class FireConn extends Emitter implements ConnLike {
     const now = performance.now();
     if (now - this.lastFlush < RELAY_SLOW_MS && this.outbox.every((m) => m.k !== null)) return;
     this.lastFlush = now;
-    const batch = this.outbox.map((m) => m.s);
-    this.outbox = [];
-    const bytes = this.outBytes;
+    // Como mucho MAX_BATCH mensajes por lote (lo exigen las reglas): el resto va en el siguiente.
+    const batch = this.outbox.splice(0, MAX_BATCH).map((m) => m.s);
+    const bytes = batch.reduce((n, m) => n + m.length, 0);
     relayStats.batchesOut++;
     for (const m of batch) {
       relayStats.out += m.length + 3;
@@ -464,9 +478,10 @@ export class FirePeer extends Emitter implements PeerLike {
     this.subs.push(onValue(inbox, (snap) => {
       const all = (snap.val() ?? {}) as Record<string, Signal>;
       for (const [from, sig] of Object.entries(all)) {
-        if (!sig?.n) continue;
+        if (!sig || typeof sig !== 'object' || typeof sig.n !== 'string' || sig.n.length > 16) continue;
         const current = this.conns.get(from);
         if (current?.id === sig.n) continue;
+        if (!current && this.conns.size >= MAX_CONNS) continue;
         const conn = new FireConn(this, from, from, sig.n, false);
         this.conns.set(from, conn);
         this.emit('connection', conn);
@@ -586,7 +601,8 @@ export class FirePeer extends Emitter implements PeerLike {
       const room = this.roomRef(codeOf(this.id));
       void onDisconnect(child(room, 'host')).cancel().catch(() => {});
       void get(child(room, 'host')).then((s) => {
-        if ((s.val() as { uid?: string } | null)?.uid === this.uid) return remove(room);
+        // Cada parte por separado: las reglas no dejan escribir en la sala entera (ni en los buzones de otros).
+        if ((s.val() as { uid?: string } | null)?.uid === this.uid) return update(room, { host: null, sig: null, relay: null });
         return undefined;
       }).catch(() => {});
     }

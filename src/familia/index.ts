@@ -199,6 +199,15 @@ export function mountFamilia(deps: FamiliaDeps): Familia {
       msg.textContent = 'Primero entra con tu cuenta de Google';
       return;
     }
+    // Solo un administrador (papá) puede hacerlo: a los demás ni se les pide el código.
+    msg.className = 'fam-msg';
+    msg.textContent = 'Un momento…';
+    if (!await svc?.isAdmin().catch(() => false)) {
+      msg.textContent = 'Esto solo lo puede hacer papá. Pídeselo a papá';
+      return;
+    }
+    msg.textContent = '';
+    // El código es la confirmación de papá (que no se pulse sin querer).
     const ok = await askCode(title, detail);
     if (!ok) {
       msg.textContent = '';

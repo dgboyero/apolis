@@ -408,13 +408,21 @@ export class FamilySession implements FamilyApi {
       }
       if (key === this.resetSeen || !v) return;
       this.resetSeen = key;
-      const by = v.by || 'Alguien';
-      const text = v.kind === 'restore' ? `🌍 ${by} ha recuperado un mundo guardado`
-        : v.kind === 'upload' ? `🌍 ${by} ha traído su mundo a la familia`
-          : `🌍 ${by} ha empezado un mundo nuevo para la familia`;
-      this.frozen = true;
-      this.reloadWith(text, 2500);
+      // Seguridad: el aviso solo vale si en Firestore hay de verdad un mundo de esa época, más nuevo que este.
+      void this.cloud.meta().then((meta) => {
+        if (!meta || typeof v.epoch !== 'number' || meta.epoch !== v.epoch || meta.epoch <= this.epoch) return;
+        this.onReset(v);
+      }).catch(() => {});
     }));
+  }
+
+  private onReset(v: { by?: string; kind?: string }): void {
+    const by = typeof v.by === 'string' && v.by ? v.by.slice(0, 40) : 'Alguien';
+    const text = v.kind === 'restore' ? `🌍 ${by} ha recuperado un mundo guardado`
+      : v.kind === 'upload' ? `🌍 ${by} ha traído su mundo a la familia`
+        : `🌍 ${by} ha empezado un mundo nuevo para la familia`;
+    this.frozen = true;
+    this.reloadWith(text, 2500);
   }
 
   private reloadWith(text: string, ms: number): void {
@@ -748,7 +756,14 @@ export class FamilySession implements FamilyApi {
     if (list.some((b) => b.kind === 'auto' && dayOf(b.t) === today)) return;
     const save = await decodeSave(this.loadedBytes);
     await this.cloud.writeBackup(this.loadedBytes, 'auto', '', this.epoch, save.seed);
-    await this.cloud.prune();
+    await this.pruneIfAdmin();
+  }
+
+  // La limpieza de copias viejas solo la hace un administrador (las reglas no dejan borrar copias a los demás).
+  // Si no lo es, no borra y no falla: lo hará papá la próxima vez que juegue.
+  private async pruneIfAdmin(): Promise<void> {
+    if (!await this.online.isAdmin()) return;
+    await this.cloud.prune().catch((error) => console.warn('Familia: limpiar copias', error));
   }
 
   // Partida actual como la guarda el anfitrión (sin inventario: cada uno tiene el suyo).
@@ -1008,7 +1023,7 @@ export class FamilySession implements FamilyApi {
       this.frozen = false;
       throw error;
     }
-    await this.cloud.prune().catch(() => {});
+    await this.pruneIfAdmin();
     // El aviso se reintenta: sin él los demás seguirían jugando un mundo que ya no se guarda.
     let told = false;
     for (let i = 0; i < 5 && !told; i++) {
